@@ -488,23 +488,62 @@
     return null;
   }
 
-  // «κάτοικοι Καλαμαριάς Θεσσαλονίκης, Ανδρούτσου 9»  ή  «κάτοικος Καλαμαριάς, οδός Φιλαδελφείας 22»
+  // Διεύθυνση κατοικίας: «κάτοικος Καλαμαριάς, οδός Φιλαδελφείας 22», «κάτοικοι Καλαμαριάς Θεσσαλονίκης, Ανδρούτσου 9»,
+  // «κάτοικος Καλαμαριάς Εθν. Αντιστάσεως 12» (χωρίς κόμμα), «κατοίκου Καλαμαριάς (Κυρίλλου και Μεθοδίου 07)», «διεύθυνση κατοικίας: …».
+  // Δεν στηρίζεται σε κόμμα ή στο «οδός»: βρίσκει τον τελευταίο αριθμό πριν το τέλος της φράσης και παίρνει ό,τι είναι πριν από αυτόν.
+  const LATG = { A:'Α',B:'Β',E:'Ε',Z:'Ζ',H:'Η',I:'Ι',K:'Κ',M:'Μ',N:'Ν',O:'Ο',P:'Ρ',T:'Τ',Y:'Υ',X:'Χ',a:'α',e:'ε',i:'ι',k:'κ',o:'ο',p:'ρ',v:'ν',u:'υ',x:'χ' };
+  const fixLat = (w) => /[Α-Ωα-ω]/.test(w) ? w.replace(/[A-Za-z]/g, ch => LATG[ch] || ch) : w;
   function findAddress(flat, ownerIndex, orig) {
-    if (ownerIndex == null) return null;
-    const tail = flat.slice(ownerIndex, Math.min(flat.length, ownerIndex + 520));
-    const tailO = (orig && orig.length === flat.length) ? orig.slice(ownerIndex, ownerIndex + tail.length) : tail;
-    const tn = (x) => tone(tail, tailO, x);
-    const cityOf = (txt) => { for (const t of String(txt).split(/[^Α-Ωα-ωA-Za-z]+/).filter(Boolean)) { const c = (t === t.toUpperCase()) ? cityOk(t) : cityKnownOnly(t); if (c) return tn(t) === t.toUpperCase() ? c : tn(t); } return String(txt).trim().split(/\s+/)[0] || null; };
-    const NUM = '(\\d{1,3}[Α-Ωα-ω]?(?:\\s*[-–]\\s*\\d+)?)';
-    // 1) με κόμμα μετά την πόλη (το συνηθισμένο)
-    let m = tail.match(new RegExp('κατοικ(?:οι|ος|ου|ο|ων)?\\s+([^,;\\n]{3,40}),\\s*(?:οδ(?:ος|ου|ο)?\\s+)?([^,;\\n]{3,50}?)\\s+' + NUM + '(?=\\s*[,;.]|\\s|$)', 'i'));
-    if (m) return { city: cityOf(m[1]), street: tn(m[2].trim()), number: m[3] };
-    // 2) χωρίς κόμμα: πρώτα όνομα πόλης (έως 2 λέξεις), μετά ο δρόμος
-    m = tail.match(new RegExp('κατοικ(?:οι|ος|ου|ο|ων)?\\s+((?:[Α-Ωα-ω]{3,}\\s+){1,2}?)(?:οδ(?:ος|ου|ο)?\\s+)?([Α-Ωα-ω]{3,}(?:\\s+[Α-Ωα-ω]{2,}){0,3}?)\\s+' + NUM, 'i'));
-    if (m) return { city: cityOf(m[1]), street: tn(m[2].trim()), number: m[3] };
-    const s = tail.match(new RegExp('οδ(?:ος|ου|ο)?\\s+([^,.\\n]{3,50}?)\\s+' + NUM, 'i'));
-    if (s) return { city: null, street: tn(s[1].trim()), number: s[2] };
-    return null;
+    const hasO = orig && orig.length === flat.length;
+    const from = ownerIndex != null ? Math.max(0, ownerIndex) : 0;
+    const win = flat.slice(from, Math.min(flat.length, from + 640));
+    let am = /κατοικ(?:οι|ος|ου|ο|ων|ια|ιας)?(?![α-ω])/i.exec(win);
+    if (!am && ownerIndex == null) { const g = /κατοικ(?:οι|ος|ου|ο|ων)?(?![α-ω])/i.exec(flat); if (g) { return addrFrom(flat, orig, hasO, g.index + g[0].length); } }
+    if (!am) am = /διευθυνση(?:\s+κατοικιας)?\s*[:\-]?/i.exec(win);
+    if (!am) { const sm = win.match(/οδ(?:ος|ου|ο)\s+/i); if (!sm) return null; return addrFrom(flat, orig, hasO, from + sm.index + sm[0].length, true); }
+    return addrFrom(flat, orig, hasO, from + am.index + am[0].length);
+  }
+  function addrFrom(flat, orig, hasO, start, noCity) {
+    const rest = flat.slice(start, Math.min(flat.length, start + 190));
+    const em = /περιφερει|δικαιοδοσι|(?:^|\s)στις\s+\d|και\s+ωρα|διαπιστ|παρακαλο|\sο\s+οδηγ/i.exec(rest);
+    const seg = em ? rest.slice(0, em.index) : rest;
+    const toks = [];
+    let boundary = false;
+    for (const m of seg.matchAll(/[,;()]|[^\s,;()]+/g)) {
+      if (/^[,;()]$/.test(m[0])) { boundary = true; continue; }
+      toks.push({ t: m[0], o: hasO ? orig.slice(start + m.index, start + m.index + m[0].length) : m[0], b: boundary }); boundary = false;
+    }
+    // Αφαίρεση λέξεων-δεικτών και Τ.Κ.
+    let out = [];
+    for (let i = 0; i < toks.length; i++) {
+      const w = toks[i].t;
+      if (/^τ\.?\s?κ\.?$/i.test(w)) break;                                  // Τ.Κ. 55132 → τέλος
+      if (/^(οδος|οδου|οδο|οδ\.?)$/i.test(w)) { if (out.length) { toks[i + 1] && (toks[i + 1].b = true); } continue; }
+      if (/^(αρ\.?|αριθ\.?|αριθμ\.?|αριθμος|νο|ν°|no)$/i.test(w)) continue;
+      out.push(toks[i]);
+    }
+    const NUMR = /^\d{1,3}(?:[-–]\d{1,3})?[Α-Ωα-ω]?$/;
+    let ni = -1;
+    for (let i = out.length - 1; i >= 1; i--) { if (NUMR.test(out[i].t) && out.slice(0, i).some(x => /[Α-Ωα-ωA-Za-z]{2,}/.test(x.t.replace(/\./g, '')))) { ni = i; break; } }
+    if (ni < 1) return null;
+    out = out.slice(0, ni + 1);
+    // Πόλη: πριν από το πρώτο όριο (κόμμα/παρένθεση), αλλιώς γνωστές πόλεις από την αρχή
+    let cityToks = [], streetToks;
+    const firstB = out.findIndex((x, i) => i > 0 && x.b);
+    if (!noCity && firstB > 0 && firstB < ni) { cityToks = out.slice(0, firstB); streetToks = out.slice(firstB, ni); }
+    else if (!noCity) {
+      let k = 0;
+      while (k < ni && k < 3 && (cityKnownOnly(out[k].t) || (k === 0 && /^[Α-Ωα-ω]{4,}$/.test(out[k].t) && cityOk(out[k].t) && KNOWN_SET.has(cityOk(out[k].t))))) k++;
+      cityToks = out.slice(0, k); streetToks = out.slice(k, ni);
+    } else streetToks = out.slice(0, ni);
+    if (!streetToks.length) { streetToks = cityToks; cityToks = []; }     // «κάτοικος Χ 5» χωρίς πόλη
+    if (!streetToks.length) return null;
+    const street = streetToks.map(x => fixLat(x.o)).join(' ').replace(/\s+/g, ' ').trim();
+    const number = out[ni].o.replace(/[a-z]/g, ch => LATG[ch] || ch);
+    let city = null;
+    for (const x of cityToks) { const c = (x.t === x.t.toUpperCase()) ? cityOk(x.t) : cityKnownOnly(x.t); if (c) { city = (x.o !== x.o.toUpperCase() && x.t.toUpperCase() === c) ? x.o : c; break; } }
+    if (!city && cityToks[0]) city = cityToks[0].o;
+    return { city, street, number };
   }
 
   /* ---------- ΑΝΑ ΠΕΡΑΣΜΑ ---------- */
@@ -561,7 +600,7 @@
 
     const om = findOwner(flat);
     if (om) { f.ownerFull = om.name; f.patronymic = om.patronymic; f.owners = om.owners; f.address = findAddress(flat, om.index, orig); }
-    else { f.ownerFull = null; f.owners = []; f.address = null; }
+    else { f.ownerFull = null; f.owners = []; f.address = findAddress(flat, null, orig); }
 
     const removal = /αφαιρεση\s+της\s+αδειας\s+ικανοτητας/i.test(flat) ||
                     /αφαιρεση\s+αδειας\s+οδηγησης/i.test(flat) ||
