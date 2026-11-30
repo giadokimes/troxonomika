@@ -326,7 +326,11 @@
   const apptInfo = (c) => {
     const D = c.dates, L = lastAppt(c);
     if (c.state === 'closed' || !L || !L.d || L.res === 'missed' || D.susp || D.docRecv || D.returned || D.oos || D.complaint || D.closed) return null;
-    return { d: L.d, k: dayDiff(L.d, todayStr()) };   // k > 0: σε k ημέρες · k = 0: σήμερα · k < 0: πριν -k ημέρες χωρίς καταγραφή
+    const k = dayDiff(L.d, todayStr());              // k > 0: σε k ημέρες · k = 0: σήμερα · k < 0: πριν -k ημέρες χωρίς καταγραφή
+    // Ραντεβού που πέρασε χωρίς ενέργεια ενώ η υπόθεση είναι ήδη σε άλλη φάση (πρόσκληση, αναμονή αποδεικτικού κ.λπ.) δεν μετράει πια:
+    // φεύγει από τη φάση και το μπλοκ ραντεβού. Μένει εκεί μόνο όσο η ίδια η φάση είναι «ραντεβού».
+    if (k < 0 && c.state !== 'appointment') return null;
+    return { d: L.d, k };
   };
   const naturalBase = (c) => {
     const D = c.dates, pol = polNeeded(c);
@@ -640,6 +644,9 @@
     const nm = docName(c.name), svc = docService(c.service), ad = splitAddr(c.address);
     const street = ad.street || '________________________', num = ad.num || '____';
     const nameTxt = nm ? nm.text + ' του ' + (nm.father || '____________') : '______________________________ του ____________';
+    // Δεύτερος ιδιοκτήτης: συνεχίζει την ίδια φράση («… και την κα … του …»), δεν μπαίνει σε ξεχωριστή γραμμή
+    const nm2 = c.name2 ? docName(c.name2) : null;
+    const nameTxt2 = nm2 ? nm2.text + ' του ' + (nm2.father || '____________') : '';
     const R = (t, o = {}) => `<w:r><w:rPr>${o.b ? '<w:b/>' : ''}${o.i ? '<w:i/>' : ''}${o.sp ? `<w:spacing w:val="${o.sp}"/>` : ''}${o.sz ? `<w:sz w:val="${o.sz}"/><w:szCs w:val="${o.sz}"/>` : ''}${o.u ? '<w:u w:val="single"/>' : ''}${o.sup ? '<w:vertAlign w:val="superscript"/>' : ''}</w:rPr><w:t xml:space="preserve">${xe(t)}</w:t></w:r>`;
     const TAB = '<w:r><w:tab/></w:r>';
     const P = (runs, o = {}) => `<w:p><w:pPr>${o.tabs ? `<w:tabs>${o.tabs}</w:tabs>` : ''}<w:spacing w:before="${o.before || 0}" w:after="${o.after || 0}" w:line="${o.line || 276}" w:lineRule="auto"/>${o.ind ? `<w:ind ${o.ind}/>` : ''}${o.jc ? `<w:jc w:val="${o.jc}"/>` : ''}</w:pPr>${runs}</w:p>`;
@@ -686,21 +693,20 @@
     const recv = P(
       R('Στην Καλαμαριά την ____ του μήνα ______________ του έτους 202_ και ώρα ____:____ ο υπογεγραμμένος ________________________________ του Α.Τ. ΚΑΛΑΜΑΡΙΑΣ επέδωσε την υπ\'αριθμ. ') +
       protoRuns({ b: true, u: true }) + R(' από ____/' + mm + '/' + yyyy + ' πρόσκληση του Α.Τ. ΚΑΛΑΜΑΡΙΑΣ ' + gen2 + ' ') + R(nameTxt, { b: true }) +
-      R(' κάτοικο Καλαμαριάς οδό ') + R(street, { b: true }) + R(' αριθμ. ') + R(num, { b: true }) +
+      (nm2 ? R(' και ' + (nm2.fem ? 'στην' : 'στον') + ' ') + R(nameTxt2, { b: true }) : '') +
+      R((nm2 ? ' κατοίκους' : ' κάτοικο') + ' Καλαμαριάς οδό ') + R(street, { b: true }) + R(' αριθμ. ') + R(num, { b: true }) +
       R(' με την οποία καλείται να προσέλθει στο κατάστημα του Α.Τ. ΚΑΛΑΜΑΡΙΑΣ εντός τριών (3) ημερών και να αποτανθεί στον ') + R('Αρχ/κα ΣΙΑΚΟ Φιλάρετο', { sz: 20 }) +
       R(' για υπόθεση που αφορά παράβαση του άρθρου ') + articleBlank + R(' του Κ.Ο.Κ. που βεβαιώθηκε την ') + dateBlank + R(' στην οδό ') + streetV + R(' από ') + svcV +
       R(' και μη ευρών αυτ__ επέδωσα την πρόσκληση στ____________________ ') + R('(Έγινε θυροκόλληση στη πόρτα της οικίας του).', { b: true, u: true }),
       { line: 300, jc: 'both', before: 60 });
     const sig = (t) => P(R('Ο', { sz: 22 }), { jc: 'center', before: 200, line: 250 }) + P(R(t, { sz: 22 }), { jc: 'center', line: 250 });
-    const nameBlock = P(R(gender + ' ', {}) + R(nameTxt, { b: true }), { ind: 'w:left="850"', before: 60 });
-    const nm2 = c.name2 ? docName(c.name2) : null;
-    const name2Block = nm2 ? P(R('και ' + (nm2.fem ? 'την κα ' : 'τον κ. '), {}) + R(nm2.text + ' του ' + (nm2.father || '____________'), { b: true }), { ind: 'w:left="850"', before: 20 }) : '';
+    const nameBlock = P(R(gender + ' ', {}) + R(nameTxt, { b: true }) + (nm2 ? R(' και ' + (nm2.fem ? 'την κα ' : 'τον κ. '), {}) + R(nameTxt2, { b: true }) : ''), { ind: 'w:left="850"', before: 60 });
     const addrBlock = P(R('Οδός ') + R(street, { b: true }) + R(' αριθμ. ') + R(num, { b: true }), { ind: 'w:left="850"', after: 80 });
     const doc = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>` +
       TBL([4600, 5606], [left, right]) +
       P(R('ΠΡΟΣ', { b: true, u: true, sz: 24, sp: 40 }), { jc: 'center', before: 300, after: 160 }) +
-      nameBlock + name2Block + addrBlock + body1 +
+      nameBlock + addrBlock + body1 +
       TBL([6400, 3806], [noteL, noteR]) +
       P(R('ΑΠΟΔΕΙΚΤΙΚΟ', { b: true, u: true, sz: 28, sp: 20 }), { jc: 'center', before: 1500, after: 60 }) +
       recv +
@@ -755,7 +761,7 @@
     (c.appts || []).forEach((a, i, arr) => {
       if (a.s === 'citizen') add(a.b, 6, 'Επικοινώνησε ο πολίτης', 'ραντεβού ' + sd(a.d));
       else if (a.s === 'change') add(a.b, 6, 'Αλλαγή ραντεβού', 'νέο ραντεβού ' + sd(a.d));
-      const unrec = a.res !== 'missed' && i === arr.length - 1 && todayStr() > a.d && !D.susp && !D.docRecv && !D.oos && !D.returned;
+      const unrec = a.res !== 'missed' && i === arr.length - 1 && todayStr() > a.d && c.state === 'appointment';
       add(a.d, 7, 'Ραντεβού', a.res === 'missed' ? 'δεν προσήλθε' : unrec ? 'χωρίς καταγραφή αποτελέσματος' : '');
     });
     [1, 2, 3].forEach(n => {
@@ -1620,6 +1626,15 @@ Cp 919
       eq('Ραντεβού μέσα σε φάση πρόσκλησης: μένει η φάση', base({ appts: ap(P(-2), T0), dates: { inv1Create: P(-8), inv1Send: P(-7), inv1Proof: P(-3), inv1Res: 'ok' } }).state, 'inv1_wait');
       eq('Ραντεβού παρελθόν χωρίς καταγραφή: μένει ανοιχτό', base({ phone: PH, calls: [{ d: P(-6), r: 'booked' }], appts: ap(P(-6), P(-1)), dates: { phone: P(-6), callRes: 'booked', appt: P(-1) } }).state, 'appointment');
       eq('Ραντεβού «δεν προσήλθε» καταγεγραμμένο → πρόσκληση', base({ phone: PH, calls: [{ d: P(-9), r: 'booked' }], appts: ap(P(-9), P(-4), 'missed'), dates: { phone: P(-9), callRes: 'booked', appt: P(-4) } }).state, 'inv1_create');
+      // Ραντεβού που πέρασε και η υπόθεση είναι σε φάση πρόσκλησης: φεύγει από το μπλοκ ραντεβού
+      const past = ap(P(-6), P(-2));
+      const w1 = base({ appts: past, dates: { inv1Create: P(-8), inv1Send: P(-7), inv1Proof: P(-3), inv1Res: 'ok' } });
+      eq('Περασμένο ραντεβού + αναμονή αποδεικτικού: φάση', w1.state, 'inv1_wait');
+      eq('Περασμένο ραντεβού + αναμονή αποδεικτικού: όχι στο μπλοκ ραντεβού', apptInfo(w1), null);
+      const w2 = base({ appts: past, dates: { inv1Create: P(-30), inv1Send: P(-29), inv1Proof: P(-20), inv1Res: 'ok' } });
+      eq('Περασμένο ραντεβού + λήξη 10ημέρου: όχι στο μπλοκ ραντεβού', [w2.state, groupOf(w2) === 'appt'], ['inv2_create', false]);
+      const w3 = base({ appts: ap(P(-2), T0), dates: { inv1Create: P(-8), inv1Send: P(-7), inv1Proof: P(-3), inv1Res: 'ok' } });
+      eq('Σημερινό ραντεβού μέσα σε πρόσκληση: μένει στο μπλοκ', groupOf(w3), 'appt');
       // --- Αρχική οθόνη: ομάδες και σειρά ---
       const mk = (plate, o) => { const c = base({ plate, phone: PH, ...o }); c.id = 'st_' + plate; return c; };
       const bk = (d) => ({ calls: [{ d: P(-5), r: 'booked' }], appts: ap(P(-5), d), dates: { phone: P(-5), callRes: 'booked', appt: d } });
@@ -1647,7 +1662,9 @@ Cp 919
       ok('Word: έγκυρο XML', !!dm && !new DOMParser().parseFromString(dm[0], 'application/xml').querySelector('parsererror'));
       const fx = fold(xml);
       ok('Word: πατρώνυμο στην πρόσκληση', fx.includes('ΓΕΩΡΓΙΟΥ'));
-      ok('Word: δεύτερος ιδιοκτήτης', fx.includes('ΠΑΥΛΟΥ') && fx.includes('ΛΕΒΕΝΤΗ'));
+      ok('Word: δεύτερος ιδιοκτήτης ως συνέχεια της φράσης', fx.includes('ΚΑΙ ΤΗΝ ΚΑ') && fx.includes('ΠΑΥΛΟΥ') && fx.includes('ΛΕΒΕΝΤΗ'));
+      ok('Word: «κατοίκους» όταν υπάρχουν δύο', fx.includes('ΚΑΤΟΙΚΟΥΣ ΚΑΛΑΜΑΡΙΑΣ'));
+      ok('Word: δεύτερος ιδιοκτήτης και στην παράγραφο παραλαβής', fx.includes('ΚΑΙ ΣΤΗΝ'));
       ok('Word: διεύθυνση', fx.includes('ΜΕΝΑΝΔΡΟΥ'));
       eq('Word: CRC32', crc32(u8s('123456789')), 0xCBF43926);
       // --- Parser ---
