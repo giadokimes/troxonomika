@@ -393,7 +393,7 @@
     cases.forEach(c => { delete c._old; }); save();
     if (moved.length) setTimeout(() => alert('Η νέα έκδοση ενημέρωσε τον υπολογισμό της φάσης. ' + moved.length + ' υποθέσεις άλλαξαν φάση:\n' + moved.slice(0, 12).join('\n')), 500);
   };
-  const TRACK = { phone: '', removalDays: 0, requiresLicense: false, removalWhat: 'license', calls: [], appts: [], statePin: null };
+  const TRACK = { name2: '', phone: '', removalDays: 0, requiresLicense: false, removalWhat: 'license', calls: [], appts: [], statePin: null };
   const snap = (c) => {
     const o = {};
     Object.keys(c.dates).forEach(k => { o['dates.' + k] = c.dates[k]; });
@@ -588,6 +588,9 @@
     ΑΝΝΑ: 'Άννα', ΕΙΡΗΝΗ: 'Ειρήνη', ΦΩΤΕΙΝΗ: 'Φωτεινή', ΘΕΟΔΩΡΑ: 'Θεοδώρα', ΝΙΚΗ: 'Νίκη', ΔΕΣΠΟΙΝΑ: 'Δέσποινα', ΑΡΤΕΜΙΣ: 'Άρτεμις', ΕΥΤΥΧΙΑ: 'Ευτυχία', ΜΑΡΙΝΑ: 'Μαρίνα' };
   const tcase = (w) => { const l = w.toLowerCase(); return l.charAt(0).toUpperCase() + l.slice(1); };
   const accWord = (w) => /ΕΥΣ$/.test(fold(w)) ? w.slice(0, -3) + 'ΕΑ' : /(Ο|Ό|Η|Ή|Α|Ά|Ε|Έ|Υ|Ύ)Σ$/.test(w) ? w.slice(0, -1) : w;
+  // Στην κάρτα φαίνεται μόνο το ονοματεπώνυμο· το πατρώνυμο («ΤΟΥ …») μένει στο πεδίο και μπαίνει στην πρόσκληση.
+  const shortName = (n) => String(n || '').replace(/\s+(?:ΤΟΥ|ΤΗΣ|του|της)\s+.+$/, '').trim();
+  const cardName = (c) => esc(shortName(c.name)) + (c.name2 ? ' <span class="rc-n2">/ ' + esc(shortName(c.name2)) + '</span>' : '');
   const docName = (full) => {
     let father = '';
     const fm = /^(.*?)\s+(?:ΤΟΥ|ΤΗΣ|του|της)\s+(.+)$/.exec(String(full || '').trim());
@@ -690,12 +693,14 @@
       { line: 300, jc: 'both', before: 60 });
     const sig = (t) => P(R('Ο', { sz: 22 }), { jc: 'center', before: 200, line: 250 }) + P(R(t, { sz: 22 }), { jc: 'center', line: 250 });
     const nameBlock = P(R(gender + ' ', {}) + R(nameTxt, { b: true }), { ind: 'w:left="850"', before: 60 });
+    const nm2 = c.name2 ? docName(c.name2) : null;
+    const name2Block = nm2 ? P(R('και ' + (nm2.fem ? 'την κα ' : 'τον κ. '), {}) + R(nm2.text + ' του ' + (nm2.father || '____________'), { b: true }), { ind: 'w:left="850"', before: 20 }) : '';
     const addrBlock = P(R('Οδός ') + R(street, { b: true }) + R(' αριθμ. ') + R(num, { b: true }), { ind: 'w:left="850"', after: 80 });
     const doc = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>` +
       TBL([4600, 5606], [left, right]) +
       P(R('ΠΡΟΣ', { b: true, u: true, sz: 24, sp: 40 }), { jc: 'center', before: 300, after: 160 }) +
-      nameBlock + addrBlock + body1 +
+      nameBlock + name2Block + addrBlock + body1 +
       TBL([6400, 3806], [noteL, noteR]) +
       P(R('ΑΠΟΔΕΙΚΤΙΚΟ', { b: true, u: true, sz: 28, sp: 20 }), { jc: 'center', before: 1500, after: 60 }) +
       recv +
@@ -814,7 +819,7 @@
   const calLink = (c) => {
     if (!c.dates.appt) return '#';
     const d = c.dates.appt.replace(/-/g, '');
-    return 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + encodeURIComponent(`Ραντεβού: ${c.name} (${c.plate})`) +
+    return 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + encodeURIComponent(`Ραντεβού: ${shortName(c.name)} (${c.plate})`) +
       `&dates=${d}T090000/${d}T093000&ctz=Europe/Athens&details=` + encodeURIComponent(`Τηλ: ${c.phone || '—'}`);
   };
   
@@ -914,6 +919,21 @@
     const a = apptInfo(c); if (!a || c.state === 'appointment') return '';
     return 'Ραντεβού ' + sd(a.d) + (a.k === 0 ? ' · σήμερα' : a.k > 0 ? ' · σε ' + a.k + ' ημ.' : ' · πριν ' + (-a.k) + ' ημ. χωρίς καταγραφή');
   };
+  // Πινακίδα σε στυλ ευρωπαϊκής πινακίδας (όπως στην εφαρμογή του Qwen)
+  const plateChip = (p, cls) => {
+    const v = normPlate(p), m = /^([Α-Ω]{3})(\d{4})$/.exec(v);
+    return `<span class="plate ${cls || ''}"><span class="eu"><i>★</i>GR</span><span class="num">${esc(m ? m[1] + '-' + m[2] : (v || '—'))}</span></span>`;
+  };
+  const plurD = (a) => a + ' ' + (a === 1 ? 'ημέρα' : 'ημέρες');
+  const lastProofNo = (c) => [3, 2, 1].find(n => c.dates['inv' + n + 'Proof']) || 0;
+  // Γραμμή ηλικίας: πόσες ημέρες περιμένει η υπόθεση (κόκκινο/πορτοκαλί όταν αργεί)
+  const ageLine = (c, grp) => {
+    const rd = c.receivedDate;
+    if ((grp === 'search' || grp === 'call') && rd) { const a = dayDiff(todayStr(), rd); return { txt: 'από ' + sd(rd) + ' · ' + plurD(a), hot: a > 7 }; }
+    const n = lastProofNo(c);
+    if (n && /_wait$/.test(c.state)) { const d = c.dates['inv' + n + 'Proof'], a = dayDiff(todayStr(), d); return { txt: n + 'ο αποδεικτικό ' + sd(d) + ' · ' + plurD(a), hot: a >= 10 }; }
+    return null;
+  };
   const rowHTML = (c, badge, grp) => {
     const s = stOf(c);
     const pls = c.state === 'closed' ? [] : phoneList(c.phone);
@@ -921,13 +941,15 @@
     const at = apptTag(c), ai = apptInfo(c), inAppt = grp === 'appt' && ai;
     const when = (inAppt ? [at, whenText(c)] : [whenText(c), at]).filter(Boolean).join(' · ');
     const lead = badge ? '' : (inAppt && c.state === 'appointment' ? (ai.k < 0 ? 'Εκκρεμεί καταγραφή αποτελέσματος ραντεβού' : ai.k === 0 ? 'Ραντεβού σήμερα' : 'Επόμενο ραντεβού') : pendingLabel(c));
+    const age = ageLine(c, grp), showWhen = when && !(age && (grp === 'search' || grp === 'call'));
     const rt = (c.removalDays > 0 && !c.dates.susp && c.state !== 'closed') ? `<div class="rc-r">Αφαίρεση ${esc(c.removalDays)} ημ. · ${esc(cap1(REMS[c.removalWhat] || REMS.license))}</div>` : '';
     const sv = [c.service, c.notes ? 'ΣΗΜ: ' + String(c.notes).split('\n')[0].slice(0, 40) : ''].filter(Boolean).join(' · ');
     return `<div class="rc ${cls}" data-open="${c.id}">
       <div class="rc-m">
-        <div class="rc-t"><b>${esc(c.plate)}</b><span>${esc(c.name)}</span>${n ? `<em>${n}/3</em>` : ''}</div>
+        <div class="rc-t">${plateChip(c.plate, 'sm')}<span class="nm">${cardName(c)}</span>${n ? `<em>${n}/3</em>` : ''}</div>
         ${badge || lead ? `<div class="rc-s">${badge ? `<span class="bd t-${s.t}">${esc(s.l)}</span>` : ''}${esc(lead)}</div>` : ''}
-        ${when ? `<div class="rc-w">${esc(when)}</div>` : ''}
+        ${age ? `<div class="rc-age${age.hot ? ' hot' : ''}">${esc(age.txt)}</div>` : ''}
+        ${showWhen ? `<div class="rc-w">${esc(when)}</div>` : ''}
         ${rt}
         ${sv ? `<div class="rc-v">${esc(sv)}</div>` : ''}
         ${c.moveTo ? `<div class="rc-f">Φάκελος → ${esc(c.moveTo)}</div>` : ''}
@@ -938,6 +960,11 @@
   };
   const safeRow = (c, badge, grp) => { try { return rowHTML(c, badge, grp); } catch (err) { console.error(err); return `<div class="rc o" data-open="${c.id}"><div class="rc-m"><div class="rc-t"><b>${esc(c.plate)}</b><span>${esc(c.name)}</span></div><div class="rc-s">Σφάλμα εμφάνισης</div></div></div>`; } };
 
+  // Σειρά μέσα σε κάθε μπλοκ: κατηγορία εκκρεμότητας και μετά ημέρες (όσες καθυστερούν περισσότερο πρώτες)
+  const byDays = (x, y) => prio(x) - prio(y) || (dueOf(x) || '9999').localeCompare(dueOf(y) || '9999') || String(x.plate).localeCompare(String(y.plate));
+  // Ραντεβού: πρώτα σήμερα, μετά τα κοντινότερα επόμενα, μετά τα παλιότερα χωρίς καταγραφή (τα πιο παλιά πρώτα)
+  const apptRank = (c) => { const k = apptInfo(c).k; return k === 0 ? [0, 0] : k > 0 ? [1, k] : [2, k]; };
+  const sortGroup = (k, arr) => arr.sort(k === 'appt' ? (x, y) => { const a = apptRank(x), b = apptRank(y); return a[0] - b[0] || a[1] - b[1] || byDays(x, y); } : byDays);
   const APPT_AHEAD = 7;   // μελλοντικά ραντεβού εμφανίζονται στο πάνω μπλοκ όταν απέχουν έως τόσες ημέρες
   const groupOf = (c) => {
     const s = c.state;
@@ -956,10 +983,7 @@
   const sortKey = (c) => prio(c) * 1e0;
   const renderToday = () => {
     const g = {}; cases.forEach(c => { const k = groupOf(c); if (k) (g[k] = g[k] || []).push(c); });
-    const byDays = (x, y) => prio(x) - prio(y) || (dueOf(x) || '9999').localeCompare(dueOf(y) || '9999') || String(x.plate).localeCompare(String(y.plate));
-    // Ραντεβού: πρώτα σήμερα, μετά τα κοντινότερα επόμενα, μετά τα παλιότερα χωρίς καταγραφή (τα πιο παλιά πρώτα)
-    const apptRank = (c) => { const k = apptInfo(c).k; return k === 0 ? [0, 0] : k > 0 ? [1, k] : [2, k]; };
-    Object.keys(g).forEach(k => g[k].sort(k === 'appt' ? (x, y) => { const a = apptRank(x), b = apptRank(y); return a[0] - b[0] || a[1] - b[1] || byDays(x, y); } : byDays));
+    Object.keys(g).forEach(k => sortGroup(k, g[k]));
     let h = '';
     GRP.forEach(([k, label, tone]) => {
       const a = g[k]; if (!a || !a.length) return;
@@ -986,7 +1010,7 @@
     $('#fsInv').textContent = invF === 'all' ? 'Όλες' : invF === '0' ? 'Καμία' : invF;
     $('#btnClearF').hidden = stateF === 'all' && folderF === 'all' && invF === 'all' && !q;
     const ql = fold(q).trim();
-    const hay = (c) => fold([c.name, c.plate, c.folder, c.phone, c.service, c.protocol, c.address, fmt(c.receivedDate), ...Object.values(c.dates || {}).filter(v => /^\d{4}-\d{2}-\d{2}$/.test(v)).map(fmt)].join(' '));
+    const hay = (c) => fold([c.name, c.name2, c.plate, c.folder, c.phone, c.service, c.protocol, c.address, fmt(c.receivedDate), ...Object.values(c.dates || {}).filter(v => /^\d{4}-\d{2}-\d{2}$/.test(v)).map(fmt)].join(' '));
     const list = cases.filter(c => (stateF === 'all' || c.state === stateF) && (folderF === 'all' || (c.folder || '(χωρίς φάκελο)') === folderF)
       && (invF === 'all' || (c.state !== 'closed' && invDone(c) === Number(invF))) && (!ql || hay(c).includes(ql)))
       .sort((a, b) => (a.state === 'closed') - (b.state === 'closed') || prio(a) - prio(b) || (dueOf(a) || '9999').localeCompare(dueOf(b) || '9999'));
@@ -1025,7 +1049,7 @@
       c.violationType && `<span><b>Είδος παράβασης:</b> ${esc(c.violationType)}</span>`,
       `<span><b>Παραλαβή εγγράφου:</b> ${esc(fmt(c.receivedDate))}</span>`
     ].filter(Boolean).join('');
-    return `<div class="d-hd"><div class="d-pl">${esc(c.plate)}</div><div class="d-nm">${esc(c.name)}${c.service ? ' · ' + esc(c.service) : ''}</div><div><span class="bd t-${s.t}">${esc(s.l)}</span></div>${c.removalDays > 0 ? `<div class="d-rem">Αφαίρεση: ${esc(c.removalDays)} ημέρες · ${esc(cap1(REMS[c.removalWhat] || REMS.license))}</div>` : ''}</div>
+    return `<div class="d-hd"><div class="d-pl-row">${plateChip(c.plate, 'big')}</div><div class="d-nm">${cardName(c)}${c.service ? ' · ' + esc(c.service) : ''}</div><div><span class="bd t-${s.t}">${esc(s.l)}</span></div>${c.removalDays > 0 ? `<div class="d-rem">Αφαίρεση: ${esc(c.removalDays)} ημέρες · ${esc(cap1(REMS[c.removalWhat] || REMS.license))}</div>` : ''}</div>
       ${pls.length ? `<div class="tels">${pls.map(x => `<a class="tel" href="${esc(telHref(x))}">Κλήση ${esc(x)}</a>`).join('')}</div>` : ''}
       <div class="d-next ${cls}"><small>Επόμενη ενέργεια</small>
         ${a ? `<button class="btn pri big" data-a="${c.id}">${esc(a[0])}</button>` : (nl ? `<strong>${esc(nl)}</strong>` : '')}
@@ -1147,6 +1171,9 @@
     const cnt = new Map();
     ['ΑΤ ΚΑΛΑΜΑΡΙΑΣ', 'ΤΤ ΚΑΛΑΜΑΡΙΑΣ', 'ΥΔΝΣΗ'].forEach(v => cnt.set(v, 0));
     cases.forEach(c => { [c.service, c.dates && c.dates.oosDest].forEach(v => { const k = canonSvc(v); if (k) cnt.set(k, (cnt.get(k) || 0) + 1); }); });
+    // Επίσημος κατάλογος υπηρεσιών (data.js): μπαίνουν μετά από όσες έχεις ήδη χρησιμοποιήσει
+    const D = window.TROX_DATA;
+    if (D && D.services) D.services.forEach(x => { const k = canonSvc(x.name); if (k && !cnt.has(k)) cnt.set(k, 0); });
     return [...cnt.entries()].sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0], 'el')).map(x => x[0]);
   };
   const attachSug = (input, box) => {
@@ -1226,7 +1253,7 @@
     F.querySelectorAll('.sub').forEach(d => { d.open = false; });
     sumSections(c);
     if (c) {
-      E.plate.value = c.plate; E.name.value = c.name; E.service.value = c.service || ''; E.phone.value = c.phone || '';
+      E.plate.value = c.plate; E.name.value = c.name; E.name2.value = c.name2 || ''; E.service.value = c.service || ''; E.phone.value = c.phone || '';
       E.receivedDate.value = c.receivedDate;
       if (VIOL.includes(c.violationType)) E.violationType.value = c.violationType;
       else if (c.violationType) { E.violationType.value = 'custom'; E.violationOther.value = c.violationType; }
@@ -1278,6 +1305,7 @@
       id,
       plate: normPlate(plate),
       name: E.name.value.trim().toUpperCase(),
+      name2: E.name2.value.trim().toUpperCase(),
       service: normText(E.service.value),
       phone: E.phone.value.trim(),
       receivedDate: recv,
@@ -1322,14 +1350,14 @@
   });
   
   // ---------- NEW: Συμπλήρωση από κείμενο εγγράφου (MakeACopy Workflow) ----------
-  const SCAN_LBL = { plate: 'Πινακίδα', name: 'Ονοματεπώνυμο', service: 'Υπηρεσία', address: 'Διεύθυνση', violationType: 'Είδος παράβασης', removalDays: 'Ημέρες αφαίρεσης', removalWhat: 'Προς αφαίρεση', vDate: 'Ημερομηνία παράβασης', vPlace: 'Τόπος παράβασης', vArticle: 'Άρθρο', endRoute: 'Τέλος διαδικασίας' };
+  const SCAN_LBL = { plate: 'Πινακίδα', name: 'Ονοματεπώνυμο', name2: 'Δεύτερος ιδιοκτήτης', service: 'Υπηρεσία', address: 'Διεύθυνση', violationType: 'Είδος παράβασης', removalDays: 'Ημέρες αφαίρεσης', removalWhat: 'Προς αφαίρεση', vDate: 'Ημερομηνία παράβασης', vPlace: 'Τόπος παράβασης', vArticle: 'Άρθρο', endRoute: 'Τέλος διαδικασίας', fine: 'Πρόστιμο' };
   const ROUTE_L = { '': 'κατά τον κανόνα', complaint: 'μήνυση', transmittal: 'διαβιβαστικό' };
   const scanShow = (k, v) => !v ? '—' : k === 'removalWhat' ? cap1(REMS[v] || v) : k === 'endRoute' ? ROUTE_L[v] : k === 'vDate' ? sd(v) : String(v);
   const scanCur = (k) => {
     if (k === 'violationType') return E.violationType.value === 'custom' ? E.violationOther.value.trim().toUpperCase() : E.violationType.value;
     if (k === 'removalWhat') return E.removalDays.value ? E.removalWhat.value : '';
     if (k === 'plate') return normPlate(E.plate.value);
-    if (k === 'name') return E.name.value.trim().toUpperCase();
+    if (k === 'name' || k === 'name2') return E[k].value.trim().toUpperCase();
     return String(E[k].value || '').trim();
   };
   
@@ -1489,11 +1517,192 @@
     let h = `<h1>ΚΑΤΑΣΤΑΣΗ ΥΠΟΘΕΣΕΩΝ</h1><div style="font-size:10px; margin-bottom:8px">Ημερομηνία: ${fmt(todayStr())} | Σύνολο: ${cases.length}</div>` +
       '<table><thead><tr><th>Α/Α</th><th>Πινακίδα</th><th>Ονοματεπώνυμο</th><th>Τηλέφωνο</th><th>Κατάσταση</th><th>Ραντεβού</th><th>Απόδοση</th><th>Προσκλ.</th><th>Φάκελος</th></tr></thead><tbody>';
     cases.forEach((c, i) => { 
-      h += `<tr><td>${i + 1}</td><td><b>${esc(c.plate)}</b></td><td>${esc(c.name)}</td><td>${esc(c.phone || '—')}</td><td>${(ST[c.state] || {}).l || '—'}</td><td>${fmt(c.dates.appt)}</td><td>${fmt(c.dates.return)}</td><td>${invDone(c)}/3</td><td>${esc(c.folder || '—')}</td></tr>`; 
+      h += `<tr><td>${i + 1}</td><td><b>${esc(c.plate)}</b></td><td>${esc(shortName(c.name))}</td><td>${esc(c.phone || '—')}</td><td>${(ST[c.state] || {}).l || '—'}</td><td>${fmt(c.dates.appt)}</td><td>${fmt(c.dates.return)}</td><td>${invDone(c)}/3</td><td>${esc(c.folder || '—')}</td></tr>`; 
     });
     $('#printArea').innerHTML = h + '</tbody></table>';
     print();
   };
+
+
+  // ---------- Αυτοέλεγχος ----------
+  // Τρέχει σιωπηλά σε κάθε εκκίνηση και με το κουμπί «Αυτοέλεγχος» στο μενού. Αν κάτι αλλάξει κατά λάθος σε μελλοντική διόρθωση, φαίνεται αμέσως.
+  // Το κείμενο παρακάτω είναι πραγματικό έγγραφο με θόρυβο OCR, με αντικατεστημένα όλα τα προσωπικά στοιχεία.
+  const SELFTEST_DOC = `A 7
+Simt 2 ΜΕ ΑΠΟΔΕΙΞΗ
+ΕΛΛΙΝΙΚΗ ΔΗΜΟΚΡΑΤΙΑ
+ΑΡΧΙΕΙΟ ΕΛΛΗΝΙΚΗΣ ΑΣΤΥΝΟΜΙΑΣ
+ΓΕΝΙΚΗ ΠΕΡΙΦΕΡΕΙΑΚΗ ΑΣΤΥΝΟΜΙΚΗ Βόλος, 07/07/2026
+ΔΙΕΥΘΥΝΣΗ ΘΕΣΣΑΛΙΛΣ
+ΔΙΕΥΘΥΝΣΗ ΑΣΤΥΝΟΜΙΛΣ ΜΑΓΝΗΣΙΑΣ ΠΡΟΣ
+ΤΜΗΜΑ ΤΡΟΧΑΙΑΣ ΒΟΛΟΥ
+ΕΛΕΥΘΕΡΙΟΥ ΒΕΝΙΖΕΛΟΥ Ι58 ΚΑΙ ΑΣΤΥΝΟΜΙΚΟ ΤΜΗΜΑ ΚΑΛΑΜΑΡΙΑΣ
+ΠΕΣΟΝΤΩΝ ΑΣΤΥΝΟΜΙΚΩΝ, Τ.Κ.:38446 ΒΟΛΟΣ Ταξιαρχών 1
+: 24 21 0 7 6 9 6 7, P O L: 411 0 6 21 Τ.Κ. 55132 - ΚΑΛΑΜΑΡΙΑ ΘΕΣΣΑΛΟΝΙΚΗΣ
+①: g r r a d a r.tt v o lou a st y n o mi a. g r
+Αρμόδιος: Αρχ/κας ΧΧΧΧΧΧ Χ. 2515/11-26 / 37G
+Αρ1θμ.Πρωτ.:2515/5A/26/2013α
+Cp 919
+ΘΕΜΑ : Εφαρμογή Κ.Ο.Κ. Σ.Ε.Σ.Ο. »
+ΣΧΕΤ.: α) Άρθρα 24, 106, 107, 108 και 110 του Ν.5209/2025 -Περί Κ.0.Κ.».
+β) Άρθρα 2 & 5 ιου Π.Δ/τος 287/2001 (Φ.Ε.Κ. 198 τ.Α')
+γ)Υπ'αριθμ. 1259/23/2029536 έγγραφο Α.Ε.Α./Δ/νοη Τρ.Αοτ./Τμ.Νομο0.Τρ. & Εv. Κοινού.
+1. Σας διαβιβάζουμε την υπι αριθ. 625300250000 από 30/05/2026 πράξη βεβαίωσης παράβασης, σε τρία (3) αντίτυπα,
+καθόι ο οδηγός του υπ'αριθ. ΧΥζ-1234 Ι.Χ.Ε. αυτοκινήιου με στοιχεία ιδιοκιητών α) ΜΑΥΡοΣ Νικόλαος του
+Γεωργίου και β) ΛΕΒΕΝτη Ελένη του Παύλου, κάτοικοι Καλαμαριάς Θεσσαλονίκης, Μενάνδρου 9, πιεριφέρε ια
+δικαιοδοοίας σας, συς 30/05/2026 και ώρα 16:45 στην 48+010 ×/θ της Π.Ε.0. Λάρισας - Βόλου διαπιστώθηκε με
+ειδική ηλεκιρονική τεχνική φωτογραφική συοκευή, να κινείται με ταχύτητα 126 χ/ω αντί του ανώταιου επιτρεπόμενου
+ορίου των 90 x/ω, κατά παράβαση του άρθρου 2489αγ του Ν.5209/13-06-2025 Περί Κ.0.Κ..
+2. Κατόπιν των ανωτέρω παρακαλούμε όπως:
+α. Καλέοετε ενώπιον σας τον προαναφερόμενο ιδιοκτήτη και αφού συμπληρώσετε τς ενδείξεις που λείπουν στα αντίτυτα, ως
+και τον Α.Φ.Μ., του επιδώσετε το ένα αντίτυπο (ροζ) και προβείτεΑ Μ Ε Σ Α στην αφαίρεση της άδειας ικανότητας οδήγησης
+αυτού, για χρονικό διάστημα τριάντα (3ο) ημερών, καθώς και την καταχώρηση αυτής στη σχετική εφαρμογή του Ρ.Ο.L.,
+σύμφωνα με την υπ' αριθ. 1259/22/1513527 από 19/07/2022 Διαταγή του Α.Ε.A., αποσιέλλονιας στην Υπηρεσία μας τη
+συνημμένη έκθεση αφαίρεσης. Επισημαίνειαι ότι σιο πλαίσιο της ημερομηνίας βεβαίωσης, πρέπει να αναγραφεί η
+ημερομηνία επίδοσης και να υπογραφεί από τον αρμόδιο ανακριτικό υπάλληλο που προβαίνει στην αφαίρεση.
+β. Κατόπιν τούτου επιστρέψτε στην Υπηρεσία μας τα δύο αντίτυπα της κλήσης (πράσινο & κίτρινο), τη φωτογραφία καθώς
+και τη συνημμένη έκθεση αφαίρεσης. Μετά τη λήξη της ποινής αφαίρεσης της Α.ι.ο. να αποδώσετε συτή και εφόσον
+προσκομισιεί αποδεικτικό καταβολής του προσίμου (δεν είναι υποχρεωτικό για την απόδοση της Α.ι.ο.) να μας
+αποστέλλεται μαζί με την έκθεση απόδοσης.
+γ. Σε περίπιωση που ο ανωτέρω ιδιοκτήτης ισχυριστεί πως δεν οδηγούσε το συγκεκριμένο όχημα, κατά την ημεροχρονολογία
+διαπίοιωοης της Π.Β.Π., λάβετε εντός αποκλειστικής προθεσμίας πέντε (5) ημερών Υπεύθυνη Δήλωσή του, στην
+οποία να δηλώνει ποιος ήταν οδηγός του ανωτέρω αυτοκινήτου κατά τον χρόνο βεβαίωσης της παράβασης
+προσκομίζοντας και αντίστοιχη Υπεύθυνη Δήλωση του υποδεικνυόμενου προσώπου, διαφορετικά θα λογίζεται
+ως παραβάτης ο ιδιος . Εφόσον ο παραβάτης είναι κάτοικος περιφερείας άλλης Αστυνομικής Αρχής να διαβιβάσειε την
+αλληλογραφία σε αυτήν, με κοινοποίηση σε μας, για τς όμοιες ως άνω περιγραφόμενες ενέργειες και την επιστροφή της
+αλληλογραφίας στην Υπηρεσία μας.
+δ. Ενημερώσετε τον παραβάτη οδηγό περί του δικαιώματος του υπιοβολής ενστάσεως στον Υπογράφοντα, εντός προθεομίας
+τριών (3) ημερών από την ημερομηνία επίδοσης της ανωτέρω πράξης βεβαίωοης παράβασης (είτε μέσω του οικείου Α.Τ.,
+είτε μέσω του ανωτέρω e-mαil είτε μέσω GΟν.GR), αποστέλλοντας μας αυτή σε συντρέχουσα περίπτωση, επισυνάπιοντας
+αντίγραφο της έκθεσης αφαίρεσης των κατά περίπτωση αφαιρεθέντων στοιχείων.
+ε. Επιδώσετε ένα φωτοαντίγραφο της συναπιοστελλόμενης φωτογραφίας στον παραβάτη οδηγό, εφόσον αυτός ζητήσει
+τούτο εγγράφως.
+3. Σε περίπτωση άρνησης προσέλευσης, μετά από νόμιμη πρόσκληση ή άρνησης προσκόμισης της Άδειας
+Ικανότητας Οδήγησης, παρακαλούμε για την εφαρμογή των διατάξεων 169 Π.Κ. (απείθεια) κοινοποιώντας σε
+συντρέχουσα περίπτωση στην Υπηρεσία μας.
+`;
+  const runSelfTest = () => {
+    const R = [];
+    const ok = (n, c, d) => R.push({ n, pass: !!c, d: d || '' });
+    const eq = (n, a, b) => ok(n, JSON.stringify(a) === JSON.stringify(b), 'αναμενόταν ' + JSON.stringify(b) + ', βρέθηκε ' + JSON.stringify(a));
+    try {
+      const T0 = todayStr(), P = (n) => plus(T0, n);
+      // --- Ημερολόγιο ---
+      eq('Πάσχα 2024', iso(getOrthodoxEaster(2024)), '2024-05-05');
+      eq('Πάσχα 2025', iso(getOrthodoxEaster(2025)), '2025-04-20');
+      eq('Πάσχα 2026', iso(getOrthodoxEaster(2026)), '2026-04-12');
+      ok('Καθαρά Δευτέρα 2026', isHoliday('2026-02-23'));
+      ok('Μεγάλη Παρασκευή 2026', isHoliday('2026-04-10'));
+      ok('Αγίου Πνεύματος 2026', isHoliday('2026-06-01'));
+      ok('28η Οκτωβρίου', isHoliday('2026-10-28'));
+      ok('Κυριακή αργία', isNonWorking('2026-11-29'));
+      ok('Καθημερινή εργάσιμη', !isNonWorking('2026-11-27'));
+      eq('Παρασκευή +1 → Δευτέρα', addDays('2026-11-27', 1), '2026-11-30');
+      eq('Λήξη αφαίρεσης 30 ημ.', addDays('2026-11-02', 30), '2026-12-02');
+      // --- Φάσεις ---
+      const base = (o) => { const c = migrate({ id: 'selftest', plate: 'ΑΒΕ1234', name: 'ΔΟΚΙΜΗ', receivedDate: '2026-11-01', docType: 'Κλήση', removalDays: 0, state: 'to_call', flags: [], calls: [], appts: [], undo: [], moveTo: '', schema: 5, ...o, dates: { ...(o.dates || {}) } }); reconcile(c); return c; };
+      const PH = '6971234567';
+      eq('Φάση: χωρίς τηλέφωνο', base({}).state, 'search');
+      eq('Φάση: με τηλέφωνο', base({ phone: PH }).state, 'to_call');
+      eq('Φάση: ενημερώθηκε', base({ phone: PH, dates: { phone: T0, callRes: 'informed' } }).state, 'informed');
+      eq('Φάση: δεν απάντησε', base({ phone: PH, dates: { phone: P(-3), callRes: 'noanswer' } }).state, 'inv1_create');
+      eq('Φάση: POL αφαίρεσης', base({ removalDays: 30, dates: { susp: P(-2) } }).state, 'pol_rem');
+      eq('Φάση: σε αφαίρεση', base({ removalDays: 30, dates: { susp: T0, polRem: T0 } }).state, 'suspended');
+      eq('Φάση: προς απόδοση', base({ removalDays: 10, dates: { susp: P(-20), polRem: P(-19) } }).state, 'to_return');
+      eq('Φάση: ολοκληρωμένη', base({ dates: { closed: T0 } }).state, 'closed');
+      eq('Φάση: 1ο 10ήμερο σε εξέλιξη', base({ dates: { inv1Create: P(-5), inv1Send: P(-5), inv1Proof: P(-2), inv1Res: 'ok' } }).state, 'inv1_wait');
+      eq('Φάση: λήξη 1ου → 2η πρόσκληση', base({ dates: { inv1Create: P(-40), inv1Send: P(-40), inv1Proof: P(-30), inv1Res: 'ok' } }).state, 'inv2_create');
+      // --- Ραντεβού: δεν μετατοπίζουν ποτέ προθεσμία ---
+      const ap = (b, d, res) => [{ b, d, s: 'citizen', res: res || '' }];
+      eq('Ραντεβού σήμερα', base({ phone: PH, calls: [{ d: P(-3), r: 'booked' }], appts: ap(P(-3), T0), dates: { phone: P(-3), callRes: 'booked', appt: T0 } }).state, 'appointment');
+      eq('Ραντεβού επόμενο', base({ phone: PH, calls: [{ d: P(-1), r: 'booked' }], appts: ap(P(-1), P(4)), dates: { phone: P(-1), callRes: 'booked', appt: P(4) } }).state, 'appointment');
+      eq('Ραντεβού ΜΕΤΑ τη λήξη 10ημέρου → 2η πρόσκληση', base({ appts: ap(P(-1), P(6)), dates: { inv1Create: P(-16), inv1Send: P(-15), inv1Proof: P(-12), inv1Res: 'ok' } }).state, 'inv2_create');
+      eq('Ραντεβού ΜΕΤΑ τη λήξη 5ημέρου → 1η πρόσκληση', base({ phone: PH, calls: [{ d: P(-8), r: 'informed' }], appts: ap(P(-1), P(4)), dates: { phone: P(-8), callRes: 'informed' } }).state, 'inv1_create');
+      eq('Ραντεβού μέσα σε φάση πρόσκλησης: μένει η φάση', base({ appts: ap(P(-2), T0), dates: { inv1Create: P(-8), inv1Send: P(-7), inv1Proof: P(-3), inv1Res: 'ok' } }).state, 'inv1_wait');
+      eq('Ραντεβού παρελθόν χωρίς καταγραφή: μένει ανοιχτό', base({ phone: PH, calls: [{ d: P(-6), r: 'booked' }], appts: ap(P(-6), P(-1)), dates: { phone: P(-6), callRes: 'booked', appt: P(-1) } }).state, 'appointment');
+      eq('Ραντεβού «δεν προσήλθε» καταγεγραμμένο → πρόσκληση', base({ phone: PH, calls: [{ d: P(-9), r: 'booked' }], appts: ap(P(-9), P(-4), 'missed'), dates: { phone: P(-9), callRes: 'booked', appt: P(-4) } }).state, 'inv1_create');
+      // --- Αρχική οθόνη: ομάδες και σειρά ---
+      const mk = (plate, o) => { const c = base({ plate, phone: PH, ...o }); c.id = 'st_' + plate; return c; };
+      const bk = (d) => ({ calls: [{ d: P(-5), r: 'booked' }], appts: ap(P(-5), d), dates: { phone: P(-5), callRes: 'booked', appt: d } });
+      const a0 = mk('ΑΑΑ0001', bk(T0)), a3 = mk('ΑΑΑ0003', bk(P(3))), a6 = mk('ΑΑΑ0006', bk(P(6))), am = mk('ΑΑΑ0009', bk(P(-1))), a10 = mk('ΑΑΑ0010', bk(P(10)));
+      eq('Ομάδα: ραντεβού σήμερα', groupOf(a0), 'appt');
+      eq('Ομάδα: ραντεβού σε 6 ημέρες', groupOf(a6), 'appt');
+      ok('Ομάδα: ραντεβού σε 10 ημέρες ΔΕΝ ανεβαίνει', groupOf(a10) !== 'appt', groupOf(a10));
+      eq('Σειρά ραντεβού: σήμερα, κοντινότερα, μετά χωρίς καταγραφή', sortGroup('appt', [am, a6, a3, a0]).map(c => c.plate), ['ΑΑΑ0001', 'ΑΑΑ0003', 'ΑΑΑ0006', 'ΑΑΑ0009']);
+      eq('Ομάδα: POL πρώτο', groupOf(base({ removalDays: 30, dates: { susp: P(-2) } })), 'pol');
+      const l1 = mk('ΒΒΒ0001', { phone: '', dates: { inv1Create: P(-40), inv1Send: P(-40), inv1Proof: P(-30), inv1Res: 'ok' } });
+      const l2 = mk('ΒΒΒ0002', { phone: '', dates: { inv1Create: P(-20), inv1Send: P(-20), inv1Proof: P(-12), inv1Res: 'ok' } });
+      eq('Σειρά «Να γίνουν»: περισσότερες ημέρες καθυστέρηση πρώτα', sortGroup('late', [l2, l1]).map(c => c.plate), ['ΒΒΒ0001', 'ΒΒΒ0002']);
+      // --- Εμφάνιση ---
+      ok('Πινακίδα: μορφή GR ΧΥΖ-1234', plateChip('χυζ 1234').includes('ΧΥΖ-1234') && plateChip('ΧΥΖ1234', 'sm').includes('plate sm'));
+      eq('Ηλικία: υπόθεση προς κλήση', ageLine({ receivedDate: P(-9), state: 'to_call', dates: {} }, 'call').hot, true);
+      eq('Ηλικία: πρόσφατη υπόθεση', ageLine({ receivedDate: P(-2), state: 'to_call', dates: {} }, 'call').hot, false);
+      // --- Ονόματα και πρόσκληση ---
+      eq('Κάρτα: μόνο ονοματεπώνυμο', shortName('ΜΑΥΡΟΣ ΝΙΚΟΛΑΟΣ ΤΟΥ ΓΕΩΡΓΙΟΥ'), 'ΜΑΥΡΟΣ ΝΙΚΟΛΑΟΣ');
+      eq('Πρόσκληση: πατρώνυμο', fold(docName('ΜΑΥΡΟΣ ΝΙΚΟΛΑΟΣ ΤΟΥ ΓΕΩΡΓΙΟΥ').father), 'ΓΕΩΡΓΙΟΥ');
+      eq('Πρόσκληση: ονομαστική → αιτιατική', fold(docName('ΜΑΥΡΟΣ ΝΙΚΟΛΑΟΣ ΤΟΥ ΓΕΩΡΓΙΟΥ').text), 'ΜΑΥΡΟ ΝΙΚΟΛΑΟ');
+      eq('Υπηρεσία: Τ.Τ. ΘΕΡΜΗΣ', docService('Τ.Τ. ΘΕΡΜΗΣ'), 'Τμήμα Τροχαίας Θέρμης');
+      const dx = buildInviteDocx({ plate: 'ΧΥΖ1234', name: 'ΜΑΥΡΟΣ ΝΙΚΟΛΑΟΣ ΤΟΥ ΓΕΩΡΓΙΟΥ', name2: 'ΛΕΒΕΝΤΗ ΕΛΕΝΗ ΤΟΥ ΠΑΥΛΟΥ', protocol: '2515/11-26/451', address: 'Μενάνδρου 9', service: 'ΤΤ ΒΟΛΟΥ', vDate: '2026-05-30', vPlace: '48+010 χ/θ', vArticle: '24' }, 1, T0);
+      ok('Word: αρχείο ZIP', dx[0] === 0x50 && dx[1] === 0x4b && dx[2] === 3 && dx[3] === 4);
+      const xml = new TextDecoder().decode(dx), dm = /<w:document[\s\S]*<\/w:document>/.exec(xml);
+      ok('Word: έγκυρο XML', !!dm && !new DOMParser().parseFromString(dm[0], 'application/xml').querySelector('parsererror'));
+      const fx = fold(xml);
+      ok('Word: πατρώνυμο στην πρόσκληση', fx.includes('ΓΕΩΡΓΙΟΥ'));
+      ok('Word: δεύτερος ιδιοκτήτης', fx.includes('ΠΑΥΛΟΥ') && fx.includes('ΛΕΒΕΝΤΗ'));
+      ok('Word: διεύθυνση', fx.includes('ΜΕΝΑΝΔΡΟΥ'));
+      eq('Word: CRC32', crc32(u8s('123456789')), 0xCBF43926);
+      // --- Parser ---
+      const OP = window.OcrParser, F = (t) => OP.toForm(OP.parseDocument(t));
+      const f = F(SELFTEST_DOC);
+      eq('Έγγραφο OCR: πινακίδα', f.plate, 'ΧΥΖ1234');
+      eq('Έγγραφο OCR: ιδιοκτήτης 1 με πατρώνυμο', f.name, 'ΜΑΥΡΟΣ ΝΙΚΟΛΑΟΣ ΤΟΥ ΓΕΩΡΓΙΟΥ');
+      eq('Έγγραφο OCR: ιδιοκτήτης 2 με πατρώνυμο', f.name2, 'ΛΕΒΕΝΤΗ ΕΛΕΝΗ ΤΟΥ ΠΑΥΛΟΥ');
+      eq('Έγγραφο OCR: διεύθυνση (χωρίς «οδός»)', f.address, 'Μενάνδρου 9');
+      eq('Έγγραφο OCR: ημερομηνία (όχι του εγγράφου)', f.vDate, '2026-05-30');
+      eq('Έγγραφο OCR: τόπος με οδό (Π.Ε.0.)', f.vPlace, '48+010 χ/θ της Π.Ε.Ο. Λάρισας - Βόλου');
+      eq('Έγγραφο OCR: άρθρο βασικό (2489αγ)', f.vArticle, '24');
+      eq('Έγγραφο OCR: υπηρεσία ανάθεσης', f.service, 'Τμήμα Τροχαίας Βόλου');
+      eq('Έγγραφο OCR: ημέρες (3ο)', f.removalDays, 30);
+      eq('Έγγραφο OCR: είδος', f.violationType, 'Υπερβολική ταχύτητα');
+      eq('Έγγραφο OCR: μήνυση 169', f.endRoute, 'complaint');
+      const A = (t) => F(t).vArticle || '';
+      eq('Άρθρο «άρθρο 24»', A('κατά παράβαση του άρθρο 24 του ΚΟΚ'), '24');
+      eq('Άρθρο «άρθρ. 38»', A('κατά παράβαση του άρθρ. 38 του ΚΟΚ'), '38');
+      eq('Άρθρο «των άρθρων 24 και 38»', A('των άρθρων 24 και 38 του ΚΟΚ'), '24');
+      eq('Άρθρο «2459αγ»', A('κατά παράβαση 2459αγ του ΚΟΚ'), '24');
+      eq('Άρθρο «24§9αγ»', A('κατά παράβαση του άρθρου 24§9αγ του Ν.5209'), '24');
+      const PL = (t) => F(t).vPlace || '';
+      ok('Τόπος: αστική οδός', PL('στην οδό Ταξιαρχών 1, Καλαμαριά').includes('Ταξιαρχών 1'));
+      ok('Τόπος: Ν.Ε.Ο.', PL('στο 12+500 χ/θ της Ν.Ε.Ο. Αθηνών - Λαμίας').includes('Ν.Ε.Ο.'));
+      ok('Τόπος: Π.Α.Θ.Ε.', PL('στην 90+100 χ/θ της Π.Α.Θ.Ε.').includes('Π.Α.Θ.Ε.'));
+      ok('Τόπος: όχι ΑΜΕΣΑ → Α.Μ.', !PL('ΤΜΗΜΑ ΚΑΛΑΜΑΡΙΑΣ προβείτε ΑΜΕΣΑ στην αφαίρεση 39+370 χ/θ').includes('Α.Μ.'));
+      eq('Πρόστιμο', F('επιβάλλεται διοικητικό πρόστιμο 350 ευρώ').fine, '350');
+      eq('Τι αφορά: Απόφαση', F('διοικητική απόφαση επιβολής προστίμου').docType, 'Απόφαση');
+      eq('Ημέρες μόνο αριθμητικά', F('αφαίρεση της άδειας ικανότητας οδήγησης για 40 ημέρες').removalDays, 40);
+      ok('Ονόματα: Νικόλαος, Χρήστος, Δήμητρα', ['ΝΙΚΟΛΑΟΣ', 'ΧΡΗΣΤΟΣ', 'ΔΗΜΗΤΡΑ'].every(n => /^[Α-Ω]+$/.test(n) && F('με στοιχεία ιδιοκτήτη ΠΑΠΑΣ ' + n + ' του ΙΩΑΝΝΗ, κάτοικος Βόλου, οδός Αργοναυτών 5, περιφέρεια').name === 'ΠΑΠΑΣ ' + n + ' ΤΟΥ ΙΩΑΝΝΗ'));
+      // --- Κατάλογος υπηρεσιών: φιλτράρισμα αποτελεσμάτων ---
+      const D = window.TROX_DATA || {};
+      ok('Κατάλογοι: φορτώθηκαν', D.services && D.services.length >= 39 && D.catalog && D.catalog.length >= 237 && (D.articleBases || []).includes('24'));
+      eq('Υπηρεσία: από κατάλογο', F('ΤΜΗΜΑ ΤΡΟΧΑΙΑΣ ΘΕΡΜΗΣ ΠΡΟΣ ΑΣΤΥΝΟΜΙΚΟ ΤΜΗΜΑ ΚΑΛΑΜΑΡΙΑΣ').service, 'Τμήμα Τροχαίας Θέρμης');
+      eq('Υπηρεσία: ο παραλήπτης (Καλαμαριά) αποκλείεται', F('ΠΡΟΣ ΑΣΤΥΝΟΜΙΚΟ ΤΜΗΜΑ ΚΑΛΑΜΑΡΙΑΣ και ΤΜΗΜΑ ΤΡΟΧΑΙΑΣ ΘΕΡΜΗΣ').service, 'Τμήμα Τροχαίας Θέρμης');
+      // --- Αρχεία / ταυτότητες ---
+      eq('Πινακίδα: λατινικά', normPlate('abe-1234'), 'ΑΒΕ1234');
+      ok('Πινακίδα: έγκυρη', /^[ΑΒΕΖΗΙΚΜΝΟΡΤΥΧ]{3}[0-9]{4}$/.test(normPlate('ΙΚΑ2846')));
+      eq('Πρωτόκολλο: 3 ψηφία', autoPrefix('451', '26'), '2515/11-26/');
+      const rt = JSON.parse(JSON.stringify(cases)).map(migrate);
+      eq('Επαναφορά: πλήθος υποθέσεων', rt.length, cases.length);
+      ok('Επαναφορά: ημέρες και είδος αφαίρεσης', rt.every((c, i) => c.removalDays === cases[i].removalDays && c.removalWhat === cases[i].removalWhat));
+    } catch (e) { ok('Σφάλμα εκτέλεσης αυτοελέγχου', false, String(e && e.message || e)); }
+    return R;
+  };
+  const showSelfTest = (R, open) => {
+    const bad = R.filter(r => !r.pass), sum = $('#diagSum'), row = $('#btnDiag'), out = $('#diagOut');
+    if (!sum) return;
+    sum.textContent = bad.length ? bad.length + ' αποτυχίες από ' + R.length + ' — πάτα για λεπτομέρειες' : (R.length - bad.length) + '/' + R.length + ' επιτυχημένα';
+    row.classList.toggle('bad', !!bad.length);
+    out.innerHTML = R.map(r => `<div class="${r.pass ? 'ok' : 'fail'}">${r.pass ? 'ΟΚ' : 'ΑΠΟΤΥΧΙΑ'} · ${esc(r.n)}${r.d && !r.pass ? ' — ' + esc(r.d) : ''}</div>`).join('');
+    if (open !== undefined) out.hidden = !open;
+  };
+  $('#btnDiag').onclick = () => { const willOpen = $('#diagOut').hidden; showSelfTest(runSelfTest(), willOpen); };
 
   // ---------- Init ----------
   if (navigator.storage && navigator.storage.persist) {
@@ -1502,6 +1711,7 @@
 
   $('#undoBar').querySelector('button').onclick = () => { const c = get($('#undoBar').dataset.id); if (c) undoLast(c); };
   load(); render();
+  try { const st = runSelfTest(); showSelfTest(st); const bad = st.filter(r => !r.pass); console.log('Αυτοέλεγχος: ' + (st.length - bad.length) + '/' + st.length); bad.forEach(r => console.warn('ΑΠΟΤΥΧΙΑ:', r.n, r.d)); } catch (e) { console.error('Σφάλμα αυτοελέγχου', e); }
   let lastDay = todayStr();
   document.addEventListener('visibilitychange', () => { if (!document.hidden) { lastDay = todayStr(); tick(); render(); } });
   setInterval(() => { if (todayStr() !== lastDay) { lastDay = todayStr(); tick(); render(); } }, 60000);
