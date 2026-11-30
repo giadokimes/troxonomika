@@ -1,7 +1,7 @@
 /* Ατομική προφόρτωση: αν λείπει έστω ένα βασικό αρχείο, η εγκατάσταση αποτυγχάνει
    και παραμένει η προηγούμενη πλήρης έκδοση — ποτέ μισή εφαρμογή.
    Όταν υπάρχει σύνδεση, φορτώνεται πάντα η νεότερη έκδοση· χωρίς σύνδεση, από την αποθήκη. */
-const CACHE = 'troxonomika-v19-asphalt';
+const CACHE = 'troxonomika-v20-asphalt';
 const CORE = ['./', './index.html', './style.css', './data.js', './ocr-parser.js', './app.js'];
 const OPTIONAL = ['./manifest.json', './icon-192.png', './icon-512.png'];
 
