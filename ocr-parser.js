@@ -558,18 +558,25 @@
 
     m = flat.match(/(\d{1,2})\s+(ιανουαριου|φεβρουαριου|μαρτιου|απριλιου|μαιου|ιουνιου|ιουλιου|αυγουστου|σεπτεμβριου|οκτωβριου|νοεμβριου|δεκεμβριου)\s+(20\d\d)/i);
     f.docDate = m ? iso(m[1], MONTHS[m[2].toLowerCase()], m[3]) : null;
+    if (!f.docDate) {
+      // Μορφή «Βόλος, 07/07/2026»: η πρώτη αριθμητική ημερομηνία πριν από το «ΘΕΜΑ» (η ημερομηνία παράβασης έρχεται πάντα μετά).
+      const themaAt = flat.search(/θεμα\s*:/i);
+      const head = themaAt > 0 ? flat.slice(0, themaAt) : flat.slice(0, 700);
+      const dm = head.match(/(?:^|[^0-9])([0-3]?[0-9])\s*\/\s*([01]?[0-9])\s*\/\s*(20[0-9]{2})(?![0-9])/);
+      f.docDate = dm ? iso(dm[1], dm[2], dm[3]) : null;
+    }
 
     const svc = findService(flat);
     f.service = svc ? svc.name : null;
     const dsv = getData();
     f.serviceOfficial = !!(svc && (svc.official || (svc.city && dsv && dsv.cities && dsv.cities.includes(svc.city))));
 
-    m = flat.match(/αριθμ\.?\s*πρωτ\.?\s*:?\s*(\S+)/i);
+    m = flat.match(/αρ\S{0,2}θμ\.?\s*πρωτ\.?\s*:?\s*([0-9A-Za-zΑ-Ωα-ω]+(?:\/[0-9A-Za-zΑ-Ωα-ω]+){1,5})/i);
     f.senderProtocol = m ? m[1] : null;
 
-    m = flat.match(/αριθ\.?\s*(\d{8,14})\s+απο\s+(\d{1,2})\/(\d{1,2})\/(\d{4})\s+πραξη/i);
+    m = flat.match(/αριθ\.?\s*([0-9ΟοOo]{8,14})\s+απο\s+(\d{1,2})\/(\d{1,2})\/(\d{4})\s+πραξη/i);
     f.type = /πραξη\s+βεβαιωσης/i.test(flat) ? 'Κλήση' : null;
-    f.actNumber = m ? m[1] : null;
+    f.actNumber = m ? m[1].replace(/[ΟοOo]/g, '0') : null;
     f.actDate = m ? iso(m[2], m[3], m[4]) : null;
 
     // Ημερομηνία + ώρα παράβασης: «30/05/2026 και ώρα 16:45». Δεν απαιτείται το «στις» (το OCR το διαβάζει «συς»).
@@ -691,6 +698,8 @@
     f.owners = (same.find(x => x.owners && x.owners.length) || {}).owners || [];
     if (f.ownerFull) w.push('Ονοματεπώνυμο: ' + f.ownerFull + ' — επιβεβαίωσε γράμμα προς γράμμα.');
     else w.push('Ονοματεπώνυμο: δεν βρέθηκε.');
+    // Το OCR μπερδεύει συχνά το Υ με Ν στο τέλος του επωνύμου («ΣΑΡΑΝΤΟΥ» -> «ΣΑΡΑΝΤΟΝ»)· επώνυμα σε -ΟΝ είναι σπάνια, οπότε μόνο προειδοποίηση (καμία αυτόματη αλλαγή).
+    f.owners.forEach(o => { const sn = String(o.name || '').split(/\s+/)[0]; if (/[Α-Ω]ΟΝ$/.test(sn) && !/ΩΝ$/.test(sn)) w.push('Επώνυμο «' + sn + '» τελειώνει σε -ΟΝ — πιθανό λάθος OCR (Υ→Ν). Έλεγξέ το στο έγγραφο.'); });
     if (f.owners.length > 1) w.push('Το όχημα έχει ' + f.owners.length + ' ιδιοκτήτες. Και οι δύο περάστηκαν — έλεγξε τα ονόματα.');
     if (f.ownerFull && !(f.address && f.address.street)) w.push('Διεύθυνση κατοικίας: δεν βρέθηκε.');
     else if (f.address && f.address.street) w.push('Διεύθυνση κατοικίας: έλεγξε την ορθογραφία του δρόμου (το OCR αλλοιώνει συχνά τα γράμματα).');

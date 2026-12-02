@@ -538,6 +538,8 @@
     const ai = apptInfo(c);
     const out = (ai && ai.k <= 0 && c.state !== 'appointment') ? `<button class="btn pri" data-ao="${c.id}">Εξέλιξη ραντεβού</button>` : '';
     if (APPT_NO.includes(c.state)) return out;
+    // Δίπλωμα σε αφαίρεση (έγινε αφαίρεση, δεν έχει αποδοθεί ακόμη): δεν υπάρχει νόημα να κλείνεται ραντεβού
+    if (c.dates.susp && !c.dates.returned) return out;
     return out + ((c.state === 'appointment' || apptTag(c))
       ? `<button class="btn ghost" data-r="${c.id}">Αλλαγή ραντεβού</button><a class="btn ghost" target="_blank" rel="noopener" href="${esc(calLink(c))}">Google Calendar</a>`
       : `<button class="btn ghost" data-r="${c.id}">Κλείσιμο ραντεβού</button>`);
@@ -1519,15 +1521,53 @@
     r.readAsText(file);
   };
 
-  $('#btnPrint').onclick = () => {
-    let h = `<h1>ΚΑΤΑΣΤΑΣΗ ΥΠΟΘΕΣΕΩΝ</h1><div style="font-size:10px; margin-bottom:8px">Ημερομηνία: ${fmt(todayStr())} | Σύνολο: ${cases.length}</div>` +
-      '<table><thead><tr><th>Α/Α</th><th>Πινακίδα</th><th>Ονοματεπώνυμο</th><th>Τηλέφωνο</th><th>Κατάσταση</th><th>Ραντεβού</th><th>Απόδοση</th><th>Προσκλ.</th><th>Φάκελος</th></tr></thead><tbody>';
-    cases.forEach((c, i) => { 
-      h += `<tr><td>${i + 1}</td><td><b>${esc(c.plate)}</b></td><td>${esc(shortName(c.name))}</td><td>${esc(c.phone || '—')}</td><td>${(ST[c.state] || {}).l || '—'}</td><td>${fmt(c.dates.appt)}</td><td>${fmt(c.dates.return)}</td><td>${invDone(c)}/3</td><td>${esc(c.folder || '—')}</td></tr>`; 
+  // ---------- Εκτύπωση: αλφαβητικά ανά επώνυμο, γεμάτα φύλλα ----------
+  // Κάθε φύλλο A4 οριζόντιο έχει ίδιο ύψος γραμμής· οι υποθέσεις μοιράζονται ισόποσα στα φύλλα και ό,τι μένει συμπληρώνεται με κενές γραμμές.
+  const PRINT = (() => {
+    const GEO = { area: 167, min: 6.2, max: 18 };
+    const base = (n) => String(n || '').toUpperCase().split(/\s+(?:ΤΟΥ|ΤΗΣ)\s+/)[0].trim();
+    const surname = (n) => base(n).split(/\s+/)[0] || '';
+    const given = (n) => base(n).split(/\s+/).slice(1).join(' ');
+    const cmp = (x, y) => String(x || '').localeCompare(String(y || ''), 'el', { sensitivity: 'base' });
+    const collate = (list) => list.slice().sort((a, b) => cmp(surname(a.name), surname(b.name)) || cmp(given(a.name), given(b.name)) || cmp(a.plate, b.plate));
+    const plan = (n) => {
+      if (n <= 0) { const rowH = GEO.min; return { pages: 1, per: 0, sheets: [{ count: 0, rowH, blanks: Math.floor(GEO.area / rowH) }] }; }
+      const maxRows = Math.floor(GEO.area / GEO.min);
+      const pages = Math.max(1, Math.ceil(n / maxRows));
+      const per = Math.ceil(n / pages);
+      const sheets = []; let left = n;
+      for (let i = 0; i < pages; i++) {
+        const count = Math.min(per, left); left -= count;
+        const rowH = Math.min(GEO.max, Math.max(GEO.min, GEO.area / Math.max(count, 1)));
+        const slots = Math.max(count, Math.floor(GEO.area / rowH));
+        sheets.push({ count, rowH, blanks: slots - count });
+      }
+      return { pages, per, sheets };
+    };
+    return { GEO, surname, given, collate, plan };
+  })();
+  const buildPrint = () => {
+    const list = PRINT.collate(cases), pl = PRINT.plan(list.length);
+    const cols = [['4%', 'Α/Α'], ['9%', 'Πινακίδα'], ['25%', 'Ονοματεπώνυμο'], ['11%', 'Τηλέφωνο'], ['17%', 'Κατάσταση'], ['8%', 'Ραντεβού'], ['8%', 'Απόδοση'], ['6%', 'Προσκλ.'], ['12%', 'Φάκελος']];
+    const cg = '<colgroup>' + cols.map(c => `<col style="width:${c[0]}">`).join('') + '</colgroup>';
+    const th = '<thead><tr>' + cols.map((c, i) => `<th class="${i === 0 || i === 7 ? 'ctr' : ''}">${esc(c[1])}</th>`).join('') + '</tr></thead>';
+    const stamp = new Date().toLocaleDateString('el-GR');
+    let idx = 0, html = '';
+    pl.sheets.forEach((sh, si) => {
+      let body = '';
+      for (let i = 0; i < sh.count; i++) {
+        const c = list[idx++];
+        body += `<tr style="height:${sh.rowH.toFixed(2)}mm"><td class="ctr">${idx}</td><td class="mono"><b>${esc(c.plate || '—')}</b></td><td class="nm">${esc(shortName(c.name) || '—')}</td><td class="mono">${esc(c.phone || '—')}</td><td>${esc((ST[c.state] || {}).l || '—')}</td><td class="ctr">${fmt(c.dates.appt)}</td><td class="ctr">${fmt(c.dates.return)}</td><td class="ctr">${invDone(c)}/3</td><td class="fo">${esc(c.folder || '—')}</td></tr>`;
+      }
+      for (let i = 0; i < sh.blanks; i++) body += `<tr class="blank" style="height:${sh.rowH.toFixed(2)}mm"><td class="ctr">&nbsp;</td>${'<td></td>'.repeat(cols.length - 1)}</tr>`;
+      if (!list.length) body = `<tr style="height:${sh.rowH.toFixed(2)}mm"><td colspan="${cols.length}" class="ctr">Δεν υπάρχουν υποθέσεις</td></tr>` + body;
+      html += `<section class="sheet"><div class="sh"><div class="sh-t">ΚΑΤΑΣΤΑΣΗ ΥΠΟΘΕΣΕΩΝ · ΑΛΦΑΒΗΤΙΚΑ ΑΝΑ ΕΠΩΝΥΜΟ</div><div class="sh-m">${esc(stamp)} · Σύνολο ${list.length}</div></div><table>${cg}${th}<tbody>${body}</tbody></table><div class="sf"><span>Α.Τ. ΚΑΛΑΜΑΡΙΑΣ</span><span>Σελίδα ${si + 1} από ${pl.pages}</span></div></section>`;
     });
-    $('#printArea').innerHTML = h + '</tbody></table>';
-    print();
+    $('#printArea').innerHTML = html;
+    return pl;
   };
+  $('#btnPrint').onclick = () => { buildPrint(); setTimeout(() => print(), 120); };
+  window.addEventListener('afterprint', () => { const p = $('#printArea'); if (p) p.innerHTML = ''; });
 
 
   // ---------- Αυτοέλεγχος ----------
@@ -1670,6 +1710,20 @@ Cp 919
       // --- Parser ---
       const OP = window.OcrParser, F = (t) => OP.toForm(OP.parseDocument(t));
       const f = F(SELFTEST_DOC);
+      // --- Επικεφαλίδα εγγράφου (αριθμητική ημερομηνία, πρωτόκολλο αποστολέα, αριθμός πράξης με λάθη OCR) ---
+      const hd = OP.parseDocument('Βόλος, 07/07/2026 ΠΡΟΣ Αρ1θμ.Πρωτ.:2515/5A/26/2013α ΘΕΜΑ : « Εφαρμογή Κ.Ο.Κ. » 1. Σας διαβιβάζουμε την υπι αριθ. 6253002507ο0 από 30/05/2026 πράξη βεβαίωσης παράβασης, σε τρία (3) αντίτυπα').fields;
+      eq('Parser: ημερομηνία εγγράφου «Βόλος, 07/07/2026»', hd.docDate, '2026-07-07');
+      eq('Parser: πρωτόκολλο αποστολέα (λάθος OCR «Αρ1θμ»)', hd.senderProtocol, '2515/5A/26/2013α');
+      eq('Parser: αριθμός πράξης (ο→0)', hd.actNumber, '625300250700');
+      eq('Parser: ημερομηνία πράξης', hd.actDate, '2026-05-30');
+      // --- Κουμπί ραντεβού: όχι όσο το δίπλωμα είναι σε αφαίρεση ---
+      ok('Ραντεβού: διαθέσιμο πριν την αφαίρεση', apptBtns(base({ phone: PH, removalDays: 30 })).includes('Κλείσιμο ραντεβού'));
+      ok('Ραντεβού: κρύβεται όταν το δίπλωμα είναι σε αφαίρεση', !apptBtns(base({ phone: PH, removalDays: 30, dates: { susp: P(-5), polRem: T0 } })).includes('Κλείσιμο ραντεβού'));
+      ok('Ραντεβού: κρύβεται και όταν εκκρεμεί η καταχώρηση POL', !apptBtns(base({ phone: PH, removalDays: 30, dates: { susp: P(-2) } })).includes('Κλείσιμο ραντεβού'));
+      // --- Εκτύπωση ---
+      eq('Εκτύπωση: αλφαβητική σειρά ανά επώνυμο', PRINT.collate([{ name: 'ΒΑΣΙΛΕΙΟΥ ΠΕΤΡΟΣ' }, { name: 'ΆΝΔΡΕΟΥ ΚΩΣΤΑΣ ΤΟΥ ΝΙΚΟΥ' }, { name: 'ΑΛΕΞΙΟΥ ΜΑΡΙΑ' }]).map(c => PRINT.surname(c.name)), ['ΑΛΕΞΙΟΥ', 'ΆΝΔΡΕΟΥ', 'ΒΑΣΙΛΕΙΟΥ']);
+      ok('Εκτύπωση: φύλλα γεμάτα (40 υποθέσεις -> 2 φύλλα × 20)', (() => { const p = PRINT.plan(40); return p.pages === 2 && p.sheets.every(s => s.count === 20 && s.blanks === 0 && Math.abs(s.rowH * 20 - PRINT.GEO.area) < 0.5); })());
+      ok('Εκτύπωση: λίγες υποθέσεις -> κενές γραμμές για να γεμίσει το φύλλο', (() => { const s = PRINT.plan(3).sheets[0]; return s.count === 3 && Math.abs((s.count + s.blanks) * s.rowH - PRINT.GEO.area) <= s.rowH; })());
       eq('Έγγραφο OCR: πινακίδα', f.plate, 'ΧΥΖ1234');
       eq('Έγγραφο OCR: ιδιοκτήτης 1 με πατρώνυμο', f.name, 'ΜΑΥΡΟΣ ΝΙΚΟΛΑΟΣ ΤΟΥ ΓΕΩΡΓΙΟΥ');
       eq('Έγγραφο OCR: ιδιοκτήτης 2 με πατρώνυμο', f.name2, 'ΛΕΒΕΝΤΗ ΕΛΕΝΗ ΤΟΥ ΠΑΥΛΟΥ');
