@@ -424,7 +424,8 @@
   };
   const undoLast = (c) => {
     const u = (c.undo || []).pop(); if (!u) return;
-    restore(c, u.ch); reconcile(c); save(); hideToast(); render();
+    try { restore(c, u.ch); } catch (e) { console.error(e); alert('Η αναίρεση «' + (u.l || '') + '» δεν μπόρεσε να εφαρμοστεί (παλιά εγγραφή). Αφαιρέθηκε από τη λίστα.'); }
+    reconcile(c); save(); hideToast(); render();
   };
   const act = (c, label, fn) => { const before = snap(c); fn(); reconcile(c); pushUndo(c, label, before); save(); render(); showToast(c, label); };
 
@@ -500,7 +501,12 @@
   const ORDW = ['', '1η', '2η', '3η'];
   const createInv = (c, n) => dateWiz(`Δημιουργία ${n}ης πρόσκλησης`, 'Θα δημιουργηθεί το αρχείο Word και θα ανοίξει η κοινοποίηση (π.χ. email). Ημερομηνία δημιουργίας:', v => {
     act(c, `Δημιουργία ${n}ης πρόσκλησης`, () => { c.dates['inv' + n + 'Create'] = v; });
-    sendInvitation(c, n, v);
+    // Αν ολοκληρωθεί η κοινοποίηση από το μενού του κινητού (email κ.λπ.), η πρόσκληση θεωρείται σταλμένη και η φάση περνά αυτόματα σε αναμονή αποδεικτικού.
+    // Αν ακυρωθεί, ή αν το αρχείο απλώς κατέβει, δεν υποθέτουμε αποστολή: μένει το χειροκίνητο «Στάλθηκε η Νη πρόσκληση». Η αναίρεση δουλεύει κανονικά.
+    sendInvitation(c, n, v).then((shared) => {
+      const cc = get(c.id);
+      if (shared && cc && cc.dates['inv' + n + 'Create'] && !cc.dates['inv' + n + 'Send']) act(cc, `Αποστολή ${n}ης πρόσκλησης`, () => { cc.dates['inv' + n + 'Send'] = todayStr(); });
+    });
   });
   const invite = (c, n) => dateWiz(`Στάλθηκε η ${ORDW[n]} πρόσκληση`, 'Ημερομηνία αποστολής:', v => act(c, `Αποστολή ${n}ης πρόσκλησης`, () => { c.dates['inv' + n + 'Send'] = v; }));
   const proof = (c, n) => wiz(`Επέστρεψε το ${n}ο αποδεικτικό`, 'Ημερομηνία που αναγράφεται στο αποδεικτικό:', dIn(), [
@@ -734,13 +740,14 @@
       const blob = new Blob([bytes], { type: DOCX_MIME });
       const file = typeof File === 'function' ? new File([blob], fname, { type: DOCX_MIME }) : null;
       if (file && navigator.canShare && navigator.canShare({ files: [file] })) {
-        try { await navigator.share({ files: [file], title: 'Πρόσκληση ' + n + 'ης ' + (c.plate || ''), text: 'Πρόσκληση ' + n + 'ης ' + (c.plate || '') }); return; }
-        catch (e) { if (e && e.name === 'AbortError') return; }
+        try { await navigator.share({ files: [file], title: 'Πρόσκληση ' + n + 'ης ' + (c.plate || ''), text: 'Πρόσκληση ' + n + 'ης ' + (c.plate || '') }); return true; }
+        catch (e) { if (e && e.name === 'AbortError') return false; }
       }
       const url = URL.createObjectURL(blob), a = document.createElement('a');
       a.href = url; a.download = fname; document.body.appendChild(a); a.click();
       setTimeout(() => { URL.revokeObjectURL(url); a.remove(); }, 1500);
-    } catch (err) { console.error(err); alert('Σφάλμα δημιουργίας της πρόσκλησης: ' + err.message); }
+      return false;
+    } catch (err) { console.error(err); alert('Σφάλμα δημιουργίας της πρόσκλησης: ' + err.message); return false; }
   };
 
   // ---------- Render ----------
@@ -1348,6 +1355,13 @@
       if (lines.length && !confirm('Θα αλλάξουν:\n' + lines.join('\n') + '\n\nΣυνέχεια;')) return;
     }
     const before = old ? snap(old) : null;
+    if (before) {
+      // Η φόρμα ξαναυπολογίζει τα παράγωγα πεδία (τελευταία κλήση -> τηλέφωνο/αποτέλεσμα, τελευταίο ραντεβού -> ημερομηνία ραντεβού) και «καθαρίζει» τη μορφή των κλήσεων/ραντεβού.
+      // Αυτό δεν είναι δική του αλλαγή και δεν πρέπει να γίνεται εγγραφή αναίρεσης, γιατί κρύβει την πραγματική προηγούμενη αναίρεση (π.χ. της αποστολής πρόσκλησης) και το κουμπί φαίνεται να μην κάνει τίποτα.
+      const aft = snap(rec), pr = (arr, f) => JSON.stringify((arr || []).map(f));
+      if (pr(old.calls, x => [x.d, x.r]) === pr(calls, x => [x.d, x.r])) ['calls', 'dates.phone', 'dates.callRes'].forEach(k => { before[k] = aft[k]; });
+      if (pr(old.appts, x => [x.b, x.d]) === pr(appts, x => [x.b, x.d])) ['appts', 'dates.appt'].forEach(k => { before[k] = aft[k]; });
+    }
     rec.moveTo = old ? (old.moveTo || '') : '';
     reconcile(rec);
     if (rec.moveTo && rec.moveTo === rec.folder) rec.moveTo = '';
