@@ -1,4 +1,10 @@
-/* troxonomika - ocr-parser.js v8
+/* troxonomika - ocr-parser.js v9
+   Διορθώσεις v9 (έγγραφο τύπου «ποιος οδηγούσε», π.χ. Τροχαία Λητής):
+   - Ιδιοκτήτης: δέχεται ενδιάμεση φράση («ιδιοκτήτης του παραπάνω οχήματος είναι …») και κόβει στο τέλος της πρότασης
+   - Διεύθυνση κατοικίας: ΠΟΤΕ από την κεφαλίδα του εγγράφου (Διεύθυνση Τροχαίας, Ταξιαρχών 1)· αγνοεί το «διεύθυνση κατοικίας του οδηγού»
+   - Ημερομηνία παράβασης: «κατά τον χρόνο παράβασης, την 9/4/2026» (χωρίς ώρα)
+   - Αριθμός πράξης «αριθμ.», πρωτόκολλο αποστολέα «ΑΡΙΘ.ΠΡΩΤ:», είδος «που αφορά …»
+   v8
    parseDocument(κείμενο) -> { fields, warnings }
    toForm(αποτέλεσμα) -> τιμές για τη φόρμα
    Διορθώσεις v8:
@@ -438,11 +444,14 @@
 
   /* ---------- ΟΝΟΜΑΤΕΠΩΝΥΜΟ ---------- */
 
+  // Λέξεις των οδηγιών του εγγράφου που δεν είναι ποτέ μέρος ονόματος («ο ιδιοκτήτης ισχυρισθεί ότι δεν είναι αυτός…»).
+  const OWNER_STOP = /^(ΙΣΧΥΡΙΣ[Α-Ω]*|ΔΗΛΩΣ[Α-Ω]*|ΔΗΛΩΝ[Α-Ω]*|ΟΤΙ|ΔΕΝ|ΑΥΤΟΣ|ΟΔΗΓΟΣ|ΟΔΗΓΟΥ|ΠΑΡΑΒΑΤΗΣ|ΠΑΡΑΒΑΤΗ|ΠΕΡΙΠΤΩΣΗ|ΛΑΒΕΤΕ|ΥΠΕΥΘΥΝΗ|ΜΕΤΑΒΙΒΑΣΕΙ|ΠΑΡΑΧΩΡΗΣΕΙ|ΧΡΗΣΗ|ΟΧΗΜΑΤΟΣ|ΟΧΗΜΑ|ΠΑΡΑΠΑΝΩ|ΕΙΝΑΙ|ΤΗΝ|ΤΟΝ|ΣΤΟΝ|ΣΤΗΝ|ΚΑΤΑ|ΣΑΣ|ΝΑ|ΜΕ|ΟΠΟΙΟΝ|ΟΠΟΙΟΥ)$/;
   function nameTokenOk(t) {
     const u = String(t).toUpperCase();
     if (u.length < 3 || u.length > 16) return false;
     if (!/^[Α-Ω]+$/.test(u)) return false;
     if (PLACE_BLACKLIST.has(u)) return false;
+    if (OWNER_STOP.test(u)) return false;
     if (!hasVowel(u)) return false;
     if (consonantRatio(u) > 0.85) return false;
     return true;
@@ -451,10 +460,12 @@
   const LAT2GR_N = { A:'Α',B:'Β',E:'Ε',Z:'Ζ',H:'Η',I:'Ι',K:'Κ',M:'Μ',N:'Ν',O:'Ο',P:'Ρ',T:'Τ',Y:'Υ',X:'Χ' };
   const grTok = (t) => String(t).toUpperCase().replace(/[A-Z]/g, ch => LAT2GR_N[ch] || ch);
   // «ΜΑΥΡοΣ Νικόλαος του Γεωργίου»  →  { name: 'ΜΑΥΡΟΣ ΝΙΚΟΛΑΟΣ', father: 'ΓΕΩΡΓΙΟΥ', rel: 'ΤΟΥ' }
+  const OWNER_FILLER = /^(ΤΟΥ|ΤΗΣ|ΠΑΡΑΠΑΝΩ|ΟΧΗΜΑΤΟΣ|ΟΧΗΜΑ|ΕΙΝΑΙ|ΑΥΤΟΥ|ΕΙΧ|ΕΙΧΕ|ΟΠΩΣ|ΠΡΟΚΥΠΤΕΙ|ΟΤΙ)$/;
   function parseOwnerSeg(seg) {
     const toks = String(seg).split(/[^Α-Ωα-ωA-Za-z]+/).filter(Boolean).map(grTok);
     const parts = []; let i = 0;
     for (; i < toks.length; i++) {
+      if (!parts.length && OWNER_FILLER.test(toks[i])) continue;   // «του παραπάνω οχήματος είναι …»
       if (/^(ΤΟΥ|ΤΗΣ)$/.test(toks[i])) break;
       if (nameTokenOk(toks[i])) parts.push(toks[i]);
       else if (parts.length) break;
@@ -475,7 +486,10 @@
       const from = m.index + m[0].length;
       const win = flat.slice(from, Math.min(flat.length, m.index + 330));
       const kat = win.search(/κατοικ/i);
-      const region = kat > 0 ? win.slice(0, kat) : win.slice(0, 220);
+      let region = kat > 0 ? win.slice(0, kat) : win.slice(0, 220);
+      // Τέλος πρότασης («… Κωνσταντίνου. 2. Σε περίπτωση …»): ό,τι ακολουθεί δεν είναι όνομα ιδιοκτήτη.
+      const se = /[Α-Ωα-ω]{5,}\.(?:\s|$)/.exec(region);
+      if (se) region = region.slice(0, se.index + se[0].length - 1);
       // Διαχωρισμός ιδιοκτητών: «α) … και β) …» ή «… και …»
       let segs = region.replace(/(^|\s)[αa]\)\s*/ig, ' ').split(/\s*(?:και\s+)?[βb]\)\s*/i);
       if (segs.length === 1) {
@@ -493,20 +507,49 @@
   // Δεν στηρίζεται σε κόμμα ή στο «οδός»: βρίσκει τον τελευταίο αριθμό πριν το τέλος της φράσης και παίρνει ό,τι είναι πριν από αυτόν.
   const LATG = { A:'Α',B:'Β',E:'Ε',Z:'Ζ',H:'Η',I:'Ι',K:'Κ',M:'Μ',N:'Ν',O:'Ο',P:'Ρ',T:'Τ',Y:'Υ',X:'Χ',a:'α',e:'ε',i:'ι',k:'κ',o:'ο',p:'ρ',v:'ν',u:'υ',x:'χ' };
   const fixLat = (w) => /[Α-Ωα-ω]/.test(w) ? w.replace(/[A-Za-z]/g, ch => LATG[ch] || ch) : w;
+  // Λέξεις της κεφαλίδας/παραλήπτη: αν εμφανιστούν στο «δρόμο», το αποτέλεσμα είναι διεύθυνση υπηρεσίας και όχι πολίτη.
+  const ADDR_BAD = /ΔΙΕΥΘΥΝΣ|ΥΠΟΔΙΕΥΘΥΝΣ|ΤΜΗΜΑ|ΑΣΤΥΝΟΜ|ΤΡΟΧΑΙΑΣ|ΓΕΝΙΚΗ|ΠΡΟΣ$|^ΠΡΟΣ|ΥΠΗΡΕΣΙΑ|ΠΕΡΙΦΕΡΕΙΑΚ|ΘΕΣ\/ΝΙΚΗΣ/;
+  // «την διεύθυνση κατοικίας του οδηγού στον οποίο…» είναι οδηγία προς τον αστυνομικό, όχι διεύθυνση.
+  const ADDR_INSTR = /^(?:ια[sς]?)?\s*(?:του|της)\s+(?:οδηγου|παραβατη|οδηγων|ιδιοκτητη|οχηματος)/i;
   function findAddress(flat, ownerIndex, orig) {
     const hasO = orig && orig.length === flat.length;
     const from = ownerIndex != null ? Math.max(0, ownerIndex) : 0;
     const win = flat.slice(from, Math.min(flat.length, from + 640));
-    let am = /κατοικ(?:οι|ος|ου|ο|ων|ια|ιας)?(?![α-ω])/i.exec(win);
-    if (!am && ownerIndex == null) { const g = /κατοικ(?:οι|ος|ου|ο|ων)?(?![α-ω])/i.exec(flat); if (g) { return addrFrom(flat, orig, hasO, g.index + g[0].length); } }
-    if (!am) am = /διευθυνση(?:\s+κατοικιας)?\s*[:\-]?/i.exec(win);
-    if (!am) { const sm = win.match(/οδ(?:ος|ου|ο)\s+/i); if (!sm) return null; return addrFrom(flat, orig, hasO, from + sm.index + sm[0].length, true); }
-    return addrFrom(flat, orig, hasO, from + am.index + am[0].length);
+    let res = null;
+    const km = /κατοικ(?:οι|ος|ου|ο|ων|ια|ιας)?(?![α-ω])/ig;
+    let am, hit = null;
+    while ((am = km.exec(win))) {
+      const after = win.slice(am.index + am[0].length, am.index + am[0].length + 40);
+      if (ADDR_INSTR.test(after)) continue;
+      hit = { start: from + am.index + am[0].length }; break;
+    }
+    if (hit) res = addrFrom(flat, orig, hasO, hit.start);
+    else if (ownerIndex != null) {
+      const dm = /διευθυνση\s+κατοικιας\s*:/i.exec(win);
+      if (dm) res = addrFrom(flat, orig, hasO, from + dm.index + dm[0].length);
+      else {
+        const sm = win.match(/οδ(?:ος|ου|ο)\s+/i);
+        if (sm && sm.index < 260) res = addrFrom(flat, orig, hasO, from + sm.index + sm[0].length, true);
+      }
+    } else {
+      // Χωρίς ιδιοκτήτη: μόνο ρητό «κάτοικος/κάτοικοι …» σε όλο το κείμενο, ποτέ «διεύθυνση» της κεφαλίδας.
+      const g = /κατοικ(?:οι|ος|ου|ων)(?![α-ω])/ig; let gm;
+      while ((gm = g.exec(flat))) {
+        const after = flat.slice(gm.index + gm[0].length, gm.index + gm[0].length + 40);
+        if (ADDR_INSTR.test(after)) continue;
+        res = addrFrom(flat, orig, hasO, gm.index + gm[0].length); break;
+      }
+    }
+    if (res && res.street && ADDR_BAD.test(fold0(res.street).toUpperCase())) return null;
+    return res;
   }
   function addrFrom(flat, orig, hasO, start, noCity) {
     const rest = flat.slice(start, Math.min(flat.length, start + 190));
     const em = /περιφερει|δικαιοδοσι|(?:^|\s)στις\s+\d|και\s+ωρα|διαπιστ|παρακαλο|\sο\s+οδηγ/i.exec(rest);
-    const seg = em ? rest.slice(0, em.index) : rest;
+    let seg = em ? rest.slice(0, em.index) : rest;
+    // Τέλος πρότασης μετά τον αριθμό («Φιλαδελφείας 22. 2. Σε περίπτωση …»): η διεύθυνση σταματά εκεί.
+    const sEnd = /(?:\d|[Α-Ωα-ω]{7,})\.(?:\s|$)/.exec(seg);
+    if (sEnd) seg = seg.slice(0, sEnd.index + sEnd[0].length).replace(/\.\s*$/, '');
     const toks = [];
     let boundary = false;
     for (const m of seg.matchAll(/[,;()]|[^\s,;()]+/g)) {
@@ -571,10 +614,11 @@
     const dsv = getData();
     f.serviceOfficial = !!(svc && (svc.official || (svc.city && dsv && dsv.cities && dsv.cities.includes(svc.city))));
 
-    m = flat.match(/αρ\S{0,2}θμ\.?\s*πρωτ\.?\s*:?\s*([0-9A-Za-zΑ-Ωα-ω]+(?:\/[0-9A-Za-zΑ-Ωα-ω]+){1,5})/i);
+    m = flat.match(/αρ\S{0,2}θμ\.?\s*πρωτ\.?\s*:?\s*([0-9A-Za-zΑ-Ωα-ω]+(?:\/[0-9A-Za-zΑ-Ωα-ω]+){1,5})/i)
+     || flat.match(/αρι?θ\S{0,2}\.?\s*πρωτ\.?\s*:?\s*['’΄`]?\s*([0-9A-Za-zΑ-Ωα-ω]+(?:\/[0-9A-Za-zΑ-Ωα-ω]+){1,5})/i);
     f.senderProtocol = m ? m[1] : null;
 
-    m = flat.match(/αριθ\.?\s*([0-9ΟοOo]{8,14})\s+απο\s+(\d{1,2})\/(\d{1,2})\/(\d{4})\s+πραξη/i);
+    m = flat.match(/αριθμ?\.?\s*([0-9ΟοOo]{8,14})\s+απο\s+(\d{1,2})\/(\d{1,2})\/(\d{4})\s+πραξη/i);
     f.type = /πραξη\s+βεβαιωσης/i.test(flat) ? 'Κλήση' : null;
     f.actNumber = m ? m[1].replace(/[ΟοOo]/g, '0') : null;
     f.actDate = m ? iso(m[2], m[3], m[4]) : null;
@@ -586,6 +630,12 @@
     m = flat.match(new RegExp('(' + NC + '{1,2})\\s*[\\/.\\-]\\s*(' + NC + '{1,2})\\s*[\\/.\\-]\\s*(2' + NC + '{3})\\s*(?:και\\s*)?ωρα\\s*(' + NC + '{1,2})\\s*[:.]\\s*([0-9ΟοOoΑΙιΒ]{2})', 'i'));
     f.violationDate = m ? iso(dn(m[1]), dn(m[2]), dn(m[3])) : null;
     f.violationTime = (m && /^\d{2}$/.test(tn(m[5]))) ? String(dn(m[4])).padStart(2, '0') + ':' + tn(m[5]) : null;
+    if (!f.violationDate) {
+      // Έγγραφα χωρίς ώρα: «κατά τον χρόνο παράβασης, την 9/4/2026», «την ημερομηνία παράβασης 9/4/2026»
+      const DT = '(' + NC + '{1,2})\\s*[\\/.\\-]\\s*(' + NC + '{1,2})\\s*[\\/.\\-]\\s*(2' + NC + '{3})';
+      const dm = flat.match(new RegExp('(?:χρονο|ημερομηνια|ημερα)\\s+(?:της\\s+)?(?:διαπραξης\\s+της\\s+)?παραβασης\\s*[,:]?\\s*(?:την|στις|ητοι)?\\s*' + DT, 'i'));
+      if (dm) f.violationDate = iso(dn(dm[1]), dn(dm[2]), dn(dm[3]));
+    }
     if (!f.violationDate && f.actDate) { f.violationDate = f.actDate; f.vDateGuess = true; }
 
     f.place = findPlace(flat, orig);
@@ -595,6 +645,7 @@
 
     m = flat.match(/διαπιστωθηκε\s+(.+?)\s*,?\s*κατα\s+παραβαση/i);
     f.violationText = m ? m[1] : null;
+    if (!f.violationText) { const vm = flat.match(/που\s+αφορα\s+(.{3,70}?)\s*\(\s*παραβαση/i); f.violationText = vm ? vm[1] : null; }
 
     f.article = findArticle(flat);
     m = flat.match(/κατα\s+παραβαση\s+του\s+αρθρου\s+.{1,20}?\s+του\s+Ν\.?\s*(\d{4})\//i);
