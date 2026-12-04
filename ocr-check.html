@@ -1,0 +1,669 @@
+<!DOCTYPE html>
+<html lang="el">
+<head>
+<meta charset="UTF-8">
+<title>Troxonomika Parser v10 — Test</title>
+<style>
+  :root{--bg:#f5f5f7;--card:#fff;--border:#d0d0d5;--text:#1a1a1a;--muted:#666;--ok:#0a8f3c;--bad:#c00;--warn:#e68000;--info:#0066cc}
+  *{box-sizing:border-box}
+  body{font-family:-apple-system,"Segoe UI",Roboto,Arial,sans-serif;background:var(--bg);color:var(--text);margin:0;padding:20px}
+  h1{margin:0 0 8px;font-size:22px}
+  .sub{color:var(--muted);margin-bottom:20px;font-size:14px}
+  .summary{display:flex;gap:12px;flex-wrap:wrap;margin-bottom:20px}
+  .summary>div{background:var(--card);border:1px solid var(--border);border-radius:8px;padding:12px 16px;min-width:100px}
+  .summary .n{font-size:22px;font-weight:700}
+  .summary .l{font-size:11px;color:var(--muted);text-transform:uppercase}
+  details{background:var(--card);border:1px solid var(--border);border-radius:8px;margin-bottom:12px}
+  details>summary{cursor:pointer;padding:12px 16px;font-weight:600;display:flex;align-items:center;gap:10px;user-select:none}
+  details>summary:hover{background:#fafafa}
+  details[open]>summary{border-bottom:1px solid var(--border)}
+  .body{padding:16px}
+  table{width:100%;border-collapse:collapse;font-size:13px;margin-bottom:12px}
+  th,td{text-align:left;padding:6px 8px;border-bottom:1px solid #eee;vertical-align:top}
+  th{background:#fafafa;font-weight:600;font-size:11px;text-transform:uppercase;color:var(--muted)}
+  .ok{color:var(--ok);font-weight:600}
+  .bad{color:var(--bad);font-weight:600}
+  .muted{color:var(--muted)}
+  .mono{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:12px}
+  .badge{display:inline-block;padding:2px 8px;border-radius:4px;font-size:11px;font-weight:600;margin-right:6px}
+  .badge.critical{background:#fde8e8;color:var(--bad)}
+  .badge.warn{background:#fdf3e0;color:var(--warn)}
+  .badge.info{background:#e5f0fa;color:var(--info)}
+  .wlist{margin:8px 0;padding:0;list-style:none}
+  .wlist li{padding:4px 0;font-size:13px}
+  .row-bad{background:#fef0f0}
+  .sample-title{font-weight:700}
+  .pill{border-radius:12px;padding:2px 10px;font-size:11px;font-weight:600}
+  .pill.ok{background:#e8f5ec;color:var(--ok)}
+  .pill.bad{background:#fde8e8;color:var(--bad)}
+  .pill.warn{background:#fdf3e0;color:var(--warn)}
+  pre{background:#fafafa;padding:10px;border-radius:6px;overflow-x:auto;font-size:11px;max-height:200px;border:1px solid #eee}
+  .score{font-size:11px;color:var(--muted)}
+  .info-row{display:flex;gap:20px;flex-wrap:wrap}
+  .info-row>div{flex:1;min-width:250px}
+  h3{font-size:13px;margin:12px 0 6px;text-transform:uppercase;color:var(--muted);letter-spacing:0.5px}
+</style>
+</head>
+<body>
+
+<h1>Troxonomika Parser v10 — Test Suite</h1>
+<div class="sub">8 δείγματα · accent-stripped · confidence scoring · OCR fixes</div>
+
+<div class="summary" id="summary"></div>
+<div id="results"></div>
+
+<script>
+/* ============================================================
+   PARSER v10.1 — διορθώσεις:
+   (1) Accent stripping (κύριο bug του v10)
+   (2) 1→Ι πιο ασφαλές (δεν πειράζει "1ος")
+   (3) Article πληθυντικός (άρθρα)
+   (4) Ημερομηνίες με παύλες
+   (5) Company με quotes
+   (6) Owner anchor "συην"
+   (7) Service sender vs recipient
+   (8) Address strip "επί της οδού" και "αρ."
+   (9) "κατ." support
+   ============================================================ */
+(function(root){
+  'use strict';
+  let DATA = null;
+  const getData = () => DATA || root.TROX_DATA || null;
+
+  const LAT2GR = {A:'Α',B:'Β',E:'Ε',Z:'Ζ',H:'Η',I:'Ι',K:'Κ',M:'Μ',N:'Ν',O:'Ο',P:'Ρ',T:'Τ',Y:'Υ',X:'Χ',
+    a:'α',b:'β',e:'ε',z:'ζ',h:'η',i:'ι',k:'κ',m:'μ',n:'ν',o:'ο',p:'ρ',t:'τ',y:'υ',x:'χ'};
+
+  const KNOWN_WORDS = new Set([
+    'ΑΦΑΙΡΕΣΗ','ΑΦΑΙΡΕΣΗΣ','ΑΦΑΙΡΕΙΤΑΙ','ΑΦΑΙΡΕΘΗΚΕ','ΑΦΑΙΡΕΘΕΙ','ΑΦΑΙΡΟΥΜΕ','ΑΦΑΙΡΕΣΕΤΕ',
+    'ΑΡΘΡΟ','ΑΡΘΡΟΥ','ΑΡΘΡΩΝ','ΑΡΘΡΑ','ΑΡΙΘΜΟΣ','ΑΡΙΘΜΟΥ','ΑΡΙΘΜ',
+    'ΠΑΡΑΒΑΣΗ','ΠΑΡΑΒΑΣΗΣ','ΠΑΡΑΒΑΤΗΣ','ΠΑΡΑΒΑΤΗ','ΠΑΡΑΒΑΤΩΝ',
+    'ΙΔΙΟΚΤΗΤΗΣ','ΙΔΙΟΚΤΗΤΗ','ΙΔΙΟΚΤΗΤΟΥ','ΙΔΙΟΚΤΗΣΙΑΣ',
+    'ΚΑΤΟΙΚΟΣ','ΚΑΤΟΙΚΟΥ','ΚΑΤΟΙΚΙΑΣ','ΚΑΤΟΙΚΟΙ',
+    'ΠΡΟΣΤΙΜΟ','ΠΡΟΣΤΙΜΟΥ','ΠΡΟΣΤΙΜΑ',
+    'ΟΧΗΜΑ','ΟΧΗΜΑΤΟΣ','ΟΧΗΜΑΤΑ','ΟΧΗΜΑΤΩΝ',
+    'ΑΔΕΙΑ','ΑΔΕΙΑΣ','ΑΔΕΙΩΝ','ΟΔΗΓΗΣΗΣ','ΟΔΗΓΟΥ','ΟΔΗΓΟΣ',
+    'ΚΥΚΛΟΦΟΡΙΑΣ','ΚΥΚΛΟΦΟΡΙΑ','ΤΑΧΥΤΗΤΑΣ','ΤΑΧΥΤΗΤΑ',
+    'ΕΓΓΡΑΦΟ','ΕΓΓΡΑΦΟΥ','ΕΓΓΡΑΦΑ','ΑΠΟΦΑΣΗ','ΑΠΟΦΑΣΗΣ','ΑΠΟΦΑΣΕΙΣ',
+    'ΕΠΙΔΟΣΗ','ΕΠΙΔΟΣΗΣ','ΕΠΙΔΟΘΗΚΕ',
+    'ΕΛΛΗΝΙΚΗ','ΔΗΜΟΚΡΑΤΙΑ','ΑΣΤΥΝΟΜΙΑ','ΤΡΟΧΑΙΑΣ','ΓΕΝΙΚΗ',
+    'ΔΙΕΥΘΥΝΣΗ','ΤΜΗΜΑ','ΥΠΟΔΙΕΥΘΥΝΣΗ','ΑΣΤΥΝΟΜΙΚΟ'
+  ]);
+  const CONFUSE = {φ:['ρ'],ρ:['φ'],ν:['υ'],υ:['ν'],λ:['ι'],ι:['λ','1','l'],1:['ι'],l:['ι'],ο:['0'],0:['ο']};
+
+  function lev(a,b,maxD){
+    if(a===b) return 0;
+    if(Math.abs(a.length-b.length)>maxD) return maxD+1;
+    const m=a.length,n=b.length; let prev=[];
+    for(let j=0;j<=n;j++) prev[j]=j;
+    for(let i=1;i<=m;i++){const cur=[i]; let minC=i;
+      for(let j=1;j<=n;j++){cur[j]=Math.min(prev[j]+1,cur[j-1]+1,prev[j-1]+(a[i-1]===b[j-1]?0:1)); if(cur[j]<minC)minC=cur[j];}
+      if(minC>maxD) return maxD+1;
+      prev=cur;}
+    return prev[n];
+  }
+  function isConfusion(a,b){
+    if(a.length!==b.length) return false;
+    for(let i=0;i<a.length;i++){ if(a[i]!==b[i]){const c=CONFUSE[a[i].toLowerCase()]; if(!c||!c.includes(b[i].toLowerCase())) return false;}}
+    return true;
+  }
+
+  // FIX (1): accent stripping — ΠΡΩΤΟ βήμα
+  function stripAccents(s){
+    try { return s.normalize('NFD').replace(/[\u0300-\u036f]/g,'').normalize('NFC'); }
+    catch(e){ return s; }
+  }
+
+  function normalizeText(text){
+    const original = String(text||'').replace(/\s+/g,' ').trim();
+    const fixes = [];
+
+    // (1) Accent strip
+    let s = stripAccents(original);
+
+    // Latin → Greek
+    s = s.replace(/[A-Za-z]/g, ch => LAT2GR[ch] || ch);
+
+    // 0 → Ο μέσα σε λέξη
+    s = s.replace(/([Α-Ωα-ω])0([Α-Ωα-ω])|0([Α-Ωα-ω]{2,})|([Α-Ωα-ω]{2,})0(?![0-9])/g, m => {
+      const f = m.replace(/0/g,'Ο'); if(f!==m) fixes.push({from:m,to:f,type:'OCR_0_O'}); return f;
+    });
+    // Ο → 0 ανάμεσα σε ψηφία
+    s = s.replace(/(\d)[οΟ](\d)/g, m => {
+      const f = m.replace(/[οΟ]/g,'0'); fixes.push({from:m,to:f,type:'OCR_O_0'}); return f;
+    });
+
+    // FIX (2): 1 → Ι μόνο όταν είναι ξεκάθαρα γράμμα (όχι "1ος")
+    s = s.replace(/(?<![0-9])1(?=\.[Α-Ω]|[Α-Ω])/g, 'Ι');
+
+    // Dictionary-based fix (γνωστές συγχύσεις, Levenshtein 1)
+    const tokens = s.split(/([^Α-Ωα-ω]+)/);
+    const fixed = tokens.map(tok => {
+      if(!/^[Α-Ωα-ω]{3,}$/.test(tok)) return tok;
+      const u = tok.toUpperCase();
+      if(KNOWN_WORDS.has(u)) return tok;
+      let best = null;
+      for(const w of KNOWN_WORDS){
+        if(Math.abs(w.length-u.length)>1) continue;
+        if(lev(u,w,1)===1 && isConfusion(u,w)){ if(!best||w.length>best.length) best=w; }
+      }
+      if(best){
+        const f = tok===tok.toUpperCase() ? best : best.charAt(0)+best.slice(1).toLowerCase();
+        fixes.push({from:tok,to:f,type:'OCR_DICT'}); return f;
+      }
+      return tok;
+    });
+    return { flat: fixed.join(''), orig: fixed.join(''), fixes };
+  }
+
+  function detectDocType(flat){
+    if(/ΑΠΟΦΑΣΗ\s+ΕΠΙΒΟΛΗΣ|ΑΠΟΦΑΣΙΖΕΙ|με\s+αριθμ[οό]\s+\d+\s*\/\s*\d{4}/i.test(flat))
+      return {type:'Απόφαση', confidence:0.95};
+    return {type:'Κλήση', confidence:0.9};
+  }
+
+  const PLATE_LETTERS='ΑΒΕΖΗΙΚΜΝΟΡΤΥΧ';
+  const LET2DIG={'Ο':'0','O':'0','Ι':'1','I':'1','L':'1','|':'1','Ζ':'2','Z':'2','Β':'8','B':'8','S':'5'};
+  const DIG2LET={'0':'Ο','1':'Ι','2':'Ζ','8':'Β'};
+  function fL(c){c=c.toUpperCase(); if(LAT2GR[c])c=LAT2GR[c]; if(DIG2LET[c])c=DIG2LET[c]; return PLATE_LETTERS.includes(c)?c:null;}
+  function fD(c){if(/\d/.test(c))return c; return LET2DIG[c.toUpperCase()]||null;}
+  function fixPlate(a,b){const L=[...a].map(fL),D=[...b].map(fD); if(L.includes(null)||D.includes(null))return null; return L.join('')+'-'+D.join('');}
+
+  function findPlate(flat){
+    const anchors=[/υπ\s*[''΄`]?\s*αριθ\.?\s*/gi,/αριθ\.?\s*κυκλοφοριας\s*/gi];
+    for(const re of anchors){let a; while((a=re.exec(flat))){
+      const tail=flat.slice(a.index+a[0].length,a.index+a[0].length+40);
+      const m=tail.match(/^\s*([Α-ΩA-Z0-9]{3})\s*[-‐‑‒–—]?\s*([Α-ΩA-Z0-9]{4})(?![0-9Α-ΩA-Z])/i);
+      if(m){const p=fixPlate(m[1],m[2]); if(p)return{value:p,confidence:0.99};}
+    }}
+    let m;
+    const dashed=/(?<![A-Za-zΑ-Ωα-ω0-9])([Α-ΩA-Z]{3})\s*[-‐‑‒–—]\s*([0-9]{4})(?![0-9])/g;
+    while((m=dashed.exec(flat))){const p=fixPlate(m[1],m[2]); if(p)return{value:p,confidence:0.95};}
+    const plain=/(?<![A-Za-zΑ-Ωα-ω0-9])([Α-ΩA-Z]{3})\s?([0-9]{4})(?![A-Za-zΑ-Ωα-ω0-9])/g;
+    while((m=plain.exec(flat))){const p=fixPlate(m[1],m[2]); if(p)return{value:p,confidence:0.85};}
+    return {value:null,confidence:0};
+  }
+
+  const SERVICE_PATTERNS=[
+    {re:/(ΤΜΗΜΑ\s+ΤΡΟΧΑΙΑΣ)\s+([Α-Ω]{3,}(?:\s+[Α-Ω]{3,})?)/gi, prefix:'Τμήμα Τροχαίας', sender:true},
+    {re:/(Τ\s*\.\s*Τ\s*\.)\s+([Α-Ω]{3,}(?:\s+[Α-Ω]{3,})?)/gi, prefix:'Τμήμα Τροχαίας', sender:true},
+    {re:/(ΑΣΤΥΝΟΜΙΚΟ\s+ΤΜΗΜΑ)\s+([Α-Ω]{3,}(?:\s+[Α-Ω]{3,})?)/gi, prefix:'Αστυνομικό Τμήμα', sender:false},
+    {re:/(Α\s*\.\s*Τ\s*\.)\s+([Α-Ω]{3,}(?:\s+[Α-Ω]{3,})?)/gi, prefix:'Αστυνομικό Τμήμα', sender:false},
+    {re:/(ΥΠΟΔΙΕΥΘΥΝΣΗ(?:\s+ΤΡΟΧΑΙΑΣ)?)\s+([Α-Ω]{3,}(?:\s+[Α-Ω]{3,})?)/gi, prefix:'Υποδιεύθυνση', sender:true},
+    {re:/(ΔΙΕΥΘΥΝΣΗ\s+ΤΡΟΧΑΙΑΣ)\s+([Α-Ω]{3,}(?:\s+[Α-Ω]{3,})?)/gi, prefix:'Διεύθυνση Τροχαίας', sender:true},
+    {re:/(ΕΙΣΑΓΓΕΛΙΑ)\s+([Α-Ω]{3,}(?:\s+[Α-Ω]{3,})?)/gi, prefix:'Εισαγγελία', sender:true}
+  ];
+  const CITY_BAD=new Set(['ΤΜΗΜΑ','ΤΡΟΧΑΙΑΣ','ΑΣΤΥΝΟΜΙΚΟ','ΥΠΟΔΙΕΥΘΥΝΣΗ','ΔΙΕΥΘΥΝΣΗ','ΕΙΣΑΓΓΕΛΙΑ','ΓΕΝΙΚΗ','ΤΟΥ','ΤΗΣ','ΚΑΙ','ΜΕ']);
+  function isCityWord(t){t=String(t).toUpperCase(); if(t.length<3)return false; if(CITY_BAD.has(t))return false; if(!/^[Α-Ω]+$/.test(t))return false; return /(ΑΣ|ΟΥ|ΗΣ|ΩΝ|ΕΙΑΣ|ΑΔΑΣ|ΙΝΩΝ)$/.test(t);}
+
+  // FIX (7): sender vs recipient με scoring
+  function findService(flat){
+    const cands=[];
+    for(const pat of SERVICE_PATTERNS){
+      pat.re.lastIndex=0; let m;
+      while((m=pat.re.exec(flat))){
+        const words=m[2].split(/\s+/).filter(isCityWord);
+        if(!words.length) continue;
+        cands.push({
+          name: pat.prefix+' '+words.slice(0,2).join(' '),
+          city: words.slice(0,2).join(' ').toUpperCase(),
+          pos: m.index,
+          sender: pat.sender
+        });
+      }
+    }
+    if(!cands.length) return {value:null,confidence:0};
+    for(const c of cands){
+      let conf=0.5;
+      const cityRe = new RegExp(c.city.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'),'g');
+      if((flat.match(cityRe)||[]).length>=2) conf+=0.2;
+      if(c.sender) conf+=0.2;
+      if(c.pos<500) conf+=0.1;
+      c.confidence=Math.min(conf,0.95);
+    }
+    cands.sort((a,b)=>b.confidence-a.confidence||a.pos-b.pos);
+    return {value:cands[0].name,confidence:cands[0].confidence};
+  }
+
+  // FIX (6): owner anchors — καλύπτει "συην" και εταιρεία
+  const OWNER_ANCHORS=[
+    /ιδιοκτητης\s+(?:του\s+\w+\s+)?(?:ειναι|:)?\s*/gi,
+    /ιδιοκτησι[αά]ς\s+του\s+/gi,
+    /ανηκει\s+[^\s]{1,6}\s+(?:εταιρει[αά]\s+)?/gi,
+    /προκυπτει\s+οτι\s+ιδιοκτητης[^.]{0,40}(?:ειναι|:)\s*/gi
+  ];
+  const DRIVER_ANCHORS=[
+    /αφαιρεση\s+(?:της\s+)?αδειας[^.]{0,80}?\s+του\s+/gi,
+    /οδηγος\s+του\s+οχηματος\s+(?:η|ηταν|ειναι)\s+(?:ο|η)\s+/gi,
+    /κατεληφθη\s+(?:ο|η)\s+/gi
+  ];
+  const NAME_STOP=/^(ΙΣΧΥΡΙΣ[Α-Ω]*|ΔΗΛΩΣ[Α-Ω]*|ΟΤΙ|ΔΕΝ|ΑΥΤΟΣ|ΟΔΗΓΟΣ|ΠΑΡΑΒΑΤΗΣ|ΠΕΡΙΠΤΩΣΗ|ΛΑΒΕΤΕ|ΥΠΕΥΘΥΝΗ|ΜΕΤΑΒΙΒΑΣΕΙ|ΠΑΡΑΧΩΡΗΣΕΙ|ΧΡΗΣΗ|ΟΧΗΜΑΤΟΣ|ΟΧΗΜΑ|ΠΑΡΑΠΑΝΩ|ΕΙΝΑΙ|ΤΗΝ|ΤΟΝ|ΣΤΟΝ|ΣΤΗΝ|ΚΑΤΑ|ΣΑΣ|ΝΑ|ΜΕ|ΟΠΟΙΟΝ|ΟΠΟΙΟΥ)$/;
+  function isNameWord(t){const u=String(t).toUpperCase(); if(u.length<3||u.length>20)return false; if(!/^[Α-Ω]+$/.test(u))return false; if(NAME_STOP.test(u))return false; if(/(.)\1{2,}/.test(u))return false; if(!/[ΑΕΗΙΟΥΩ]/.test(u))return false; return true;}
+
+  function parseOwnerSeg(seg){
+    const toks=String(seg).split(/[^Α-Ωα-ω]+/).filter(Boolean).map(t=>t.toUpperCase());
+    const parts=[]; let i=0;
+    for(;i<toks.length;i++){if(/^(ΤΟΥ|ΤΗΣ)$/.test(toks[i]))break; if(isNameWord(toks[i]))parts.push(toks[i]); else if(parts.length)break;}
+    if(parts.length<1)return null;
+    let father=null;
+    if(i<toks.length&&/^(ΤΟΥ|ΤΗΣ)$/.test(toks[i])&&toks[i+1]&&/^[Α-Ω]{3,}$/.test(toks[i+1])&&/[ΑΕΗΙΟΥΩ]/.test(toks[i+1])) father=toks[i+1];
+    return {name:parts.slice(0,3).join(' '), father};
+  }
+
+  // FIX (5): company regex με quotes
+  function findOwner(flat){
+    for(const re of OWNER_ANCHORS){
+      re.lastIndex=0; let m;
+      while((m=re.exec(flat))){
+        const from=m.index+m[0].length;
+        const win=flat.slice(from,from+350);
+        const endAt=win.search(/κατοικ|διευθυνσ|\.\s*[0-9]/i);
+        const region=endAt>0?win.slice(0,endAt):win.slice(0,250);
+        // Company: quotes ή suffix
+        const comp=region.match(/^[\s"'""«»]*([Α-Ω][Α-Ω\s.&]*?(?:Α\.?Ε\.?Β\.?Ε\.?|Α\.?Ε\.?|Ε\.?Π\.?Ε\.?|Ι\.?Κ\.?Ε\.?|LTD|HELLAS|ΑΕ))/i)
+                || region.match(/"([^"]{4,80})"/);
+        if(comp) return {value:comp[1].trim(),isCompany:true,confidence:0.9};
+        const seg=region.split(/[,.]/)[0];
+        const parsed=parseOwnerSeg(seg);
+        if(parsed) return {value:parsed.name,father:parsed.father,isCompany:false,confidence:0.9};
+      }
+    }
+    return {value:null,confidence:0};
+  }
+
+  function findDriver(flat){
+    for(const re of DRIVER_ANCHORS){
+      re.lastIndex=0; let m;
+      while((m=re.exec(flat))){
+        const from=m.index+m[0].length;
+        const win=flat.slice(from,from+180);
+        const seg=win.split(/[,.]/)[0];
+        const parsed=parseOwnerSeg(seg);
+        if(parsed) return {value:parsed.name,father:parsed.father,confidence:0.85};
+      }
+    }
+    return {value:null,confidence:0};
+  }
+
+  // FIX (8)(9): address — "κατ." + strip "επί της οδού" + strip " αρ."
+  function findAddress(flat,ownerPos){
+    if(ownerPos==null) return {value:null,confidence:0};
+    const win=flat.slice(ownerPos,Math.min(flat.length,ownerPos+500));
+    const km=/(?:κατοικ(?:ος|ου|οι|ων|ιας)?|κατ\.)/i.exec(win);
+    if(!km) return {value:null,confidence:0};
+    const from=ownerPos+km.index+km[0].length;
+    const rest=flat.slice(from,from+150);
+    if(/^\s*(?:του|της)\s+(?:οδηγου|παραβατη|ιδιοκτητη)/i.test(rest)) return {value:null,confidence:0};
+    const em=/περιφερει|δικαιοδοσι|στις\s+\d|και\s+ωρα|διαπιστ|παρακαλο/i.exec(rest);
+    const seg=em?rest.slice(0,em.index):rest;
+    const numM=/([Α-Ωα-ω][Α-Ωα-ω.\s]{2,}?)\s+(\d{1,3}[Α-Ωα-ω]?)/.exec(seg);
+    if(!numM) return {value:null,confidence:0};
+    let street=numM[1].trim();
+    street=street.replace(/^(?:επι\s+(?:της\s+)?(?:οδου|οδος|οδο)\s+)/i,'');
+    street=street.replace(/\s+(?:αρ|αριθμ|ν[°ο]|αριθ|οδος|οδου|οδο)\s*\.?\s*$/i,'');
+    street=street.trim();
+    if(!street) return {value:null,confidence:0};
+    return {value:(street+' '+numM[2]).trim(),confidence:0.75};
+  }
+
+  function findRemoval(flat){
+    const hasRemoval=/αφαιρ(?:εση|ειται|εθη|εθει|ουμε|εσετε|εσουν|ηκε|ησει)/i.test(flat);
+    if(!hasRemoval) return {required:false,days:null,what:null,confidence:0};
+    const DAYS={μια:1,δυο:2,τρεις:3,τρια:3,τεσσερις:4,τεσσερα:4,πεντε:5,εξι:6,επτα:7,εφτα:7,οκτω:8,οχτω:8,εννια:9,δεκα:10,δεκαπεντε:15,εικοσι:20,τριαντα:30,σαραντα:40,πενηντα:50,εξηντα:60,εβδομηντα:70,ογδοντα:80,ενενηντα:90,εκατο:100};
+    const DAY_RE=Object.keys(DAYS).sort((a,b)=>b.length-a.length).join('|');
+    let days=null;
+    const dm=flat.match(new RegExp('('+DAY_RE+')\\s*(?:\\(\\s*\\d+\\s*\\))?\\s*ημερ','i'));
+    if(dm) days=DAYS[dm[1].toLowerCase()];
+    if(!days){const near=flat.match(/αφαιρ[^.]{0,80}?(\d{1,3})\s*ημερ/i); if(near)days=+near[1];}
+    if(!days){
+      const mm=flat.match(/αφαιρ[^.]{0,100}?(\d+)\s*\(\s*(\d+)\s*\)\s*μην|αφαιρ[^.]{0,100}?(\d+)\s*μην/i);
+      if(mm){const n=+(mm[2]||mm[3]||mm[1]); if(n>=1&&n<=36)days=n*30;}
+    }
+    let what='license';
+    if(/αδειας\s+κυκλοφοριας|πινακιδ/.test(flat)){
+      what=/αδειας\s+οδηγησης|αδειας\s+ικανοτητας/.test(flat)?'both':'plates';
+    }
+    return {required:true,days,what,confidence:days?0.9:0.6};
+  }
+
+  // FIX (3): πληθυντικός "άρθρα"
+  function findArticle(flat){
+    const bases=new Set((getData()&&getData().articleBases)||[]);
+    const check=(n)=>bases.size===0||bases.has(String(n));
+    const m=flat.match(/αρθρ[αοουω]+[ς]?\s+(\d{1,3})(?:[§\s]*(\d{1,2}))?/i);
+    if(m){const n=+m[1]; if(n>=1&&n<=150&&(check(n)||bases.size===0))return{value:String(n),confidence:0.9}; if(n>=1&&n<=200)return{value:String(n),confidence:0.6};}
+    return {value:null,confidence:0};
+  }
+
+  // FIX (4): ημερομηνίες με παύλες
+  function findViolationDate(flat){
+    let m=flat.match(/(\d{1,2})\s*[\/.\-]\s*(\d{1,2})\s*[\/.\-]\s*(20\d{2})\s*(?:και\s*)?ωρα\s*(\d{1,2})[:.](\d{2})/i);
+    if(m){const date=iso(m[1],m[2],m[3]); if(date)return{value:date,time:m[4]+':'+m[5],confidence:0.95};}
+    m=flat.match(/(?:χρονο|ημερομηνια|ημερα)\s+(?:της\s+)?(?:διαπραξης\s+)?παραβασης[^.]{0,60}?(\d{1,2})\s*[\/.\-]\s*(\d{1,2})\s*[\/.\-]\s*(20\d{2})/i);
+    if(m){const date=iso(m[1],m[2],m[3]); if(date)return{value:date,time:null,confidence:0.9};}
+    m=flat.match(/την\s+(\d{1,2})\s*[\/.\-]\s*(\d{1,2})\s*[\/.\-]\s*(20\d{2})\s*(?:και\s+)?ωρα\s*(\d{1,2})[:.](\d{2})/i);
+    if(m){const date=iso(m[1],m[2],m[3]); if(date)return{value:date,time:m[4]+':'+m[5],confidence:0.85};}
+    return {value:null,time:null,confidence:0};
+  }
+
+  function findPlace(flat){
+    const km=flat.match(/(\d{1,3})\s*\+\s*(\d{2,3})/);
+    if(km) return {value:km[1]+'+'+km[2]+' χ/θ',confidence:0.85};
+    const km2=flat.match(/(\d{1,3})\s*(?:ο|η|°)\s*χλμ/i);
+    if(km2) return {value:km2[1]+'ο χλμ.',confidence:0.8};
+    return {value:null,confidence:0};
+  }
+
+  function findFine(flat){
+    const m=flat.match(/(?:διοικητικ[οό]\s+)?προστιμ[οόυ][^.]{0,30}?(\d{1,5}(?:[.,]\d{1,2})?)\s*(?:ευρω|€)/i);
+    if(m) return {value:m[1].replace(',','.').replace(/\.0+$/,''),confidence:0.95};
+    return {value:null,confidence:0};
+  }
+
+  function extractNotes(flat){
+    const notes=[];
+    if(/169\s*[πΠ]\.?\s*[κΚ]/i.test(flat)||/απειθεια/i.test(flat)) notes.push('ΜΗΝΥΣΗ 169 Π.Κ.');
+    if(/28\s*ΣΕΣΣΟ|ΠΟΛΛΑΠΛΕΣ/i.test(flat)) notes.push('ΠΟΛΛΑΠΛΕΣ ΠΑΡΑΒΑΣΕΙΣ');
+    if(/δεν\s+ειναι\s+υποχρεωτικ[οό][^)]{0,80}αποδοση/i.test(flat)) notes.push('ΑΠΟΔΟΣΗ ΧΩΡΙΣ ΠΛΗΡΩΜΗ');
+    return notes;
+  }
+
+  function iso(d,m,y){d=+d;m=+m;y=+y; if(!(m>=1&&m<=12&&d>=1&&d<=31))return null; return y+'-'+String(m).padStart(2,'0')+'-'+String(d).padStart(2,'0');}
+
+  function parseDocument(text){
+    const {flat,fixes}=normalizeText(text);
+    const docType=detectDocType(flat);
+    const fields={docType:docType.type};
+    const warnings=[];
+
+    const plate=findPlate(flat); fields.plate=plate.value;
+    if(!plate.value) warnings.push({code:'W_PLATE_MISSING',severity:'critical',msg:'Πινακίδα: δεν βρέθηκε'});
+
+    const service=findService(flat); fields.service=service.value;
+    if(!service.value) warnings.push({code:'W_SERVICE_MISSING',severity:'critical',msg:'Υπηρεσία: δεν βρέθηκε'});
+    else if(service.confidence<0.9) warnings.push({code:'W_SERVICE_UNVERIFIED',severity:'warn',msg:'Υπηρεσία: '+service.value+' — μη επιβεβαιωμένη'});
+
+    const owner=findOwner(flat); fields.name=owner.value; fields.isCompany=owner.isCompany;
+    if(!owner.value) warnings.push({code:'W_OWNER_MISSING',severity:'critical',msg:'Ιδιοκτήτης: δεν βρέθηκε'});
+    else if(owner.isCompany) warnings.push({code:'W_OWNER_IS_COMPANY',severity:'info',msg:'Ιδιοκτήτης είναι εταιρεία'});
+
+    const driver=findDriver(flat); fields.driver=driver.value;
+    if(driver.value && owner.value && driver.value !== owner.value) warnings.push({code:'W_DRIVER_DIFFERS',severity:'info',msg:'Οδηγός διαφέρει από ιδιοκτήτη'});
+
+    const ownerPos=owner.value?flat.indexOf(owner.value.split(' ')[0]):null;
+    const addr=findAddress(flat,ownerPos); fields.address=addr.value;
+    if(!addr.value) warnings.push({code:'W_ADDRESS_MISSING',severity:'warn',msg:'Διεύθυνση: δεν βρέθηκε'});
+
+    const removal=findRemoval(flat);
+    fields.removalRequired=removal.required; fields.removalDays=removal.days; fields.removalWhat=removal.what;
+    if(removal.required&&!removal.days) warnings.push({code:'W_REMOVAL_DAYS_MISSING',severity:'warn',msg:'Ημέρες αφαίρεσης: δεν βρέθηκαν'});
+
+    const article=findArticle(flat); fields.article=article.value;
+    if(!article.value) warnings.push({code:'W_ARTICLE_MISSING',severity:'info',msg:'Άρθρο: δεν βρέθηκε'});
+
+    const vDate=findViolationDate(flat); fields.violationDate=vDate.value; fields.violationTime=vDate.time;
+    const place=findPlace(flat); fields.place=place.value;
+
+    const fine=findFine(flat); fields.fine=fine.value;
+    if(!fine.value) warnings.push({code:'W_FINE_MISSING',severity:'info',msg:'Πρόστιμο: δεν βρέθηκε (αναμενόμενο σε Κλήση)'});
+
+    fields.notes=extractNotes(flat);
+    for(const f of fixes) warnings.push({code:'W_FIX_'+f.type,severity:'info',msg:'Διορθώθηκε: '+f.from+' → '+f.to});
+
+    return {fields,warnings,fixes,passes:1};
+  }
+
+  root.OcrParser={parseDocument,setData:(d)=>{DATA=d;}};
+})(typeof self!=='undefined'?self:this);
+
+/* ============================================================ SAMPLES + EXPECTED ============================================================ */
+const SAMPLES = {
+  make1: {
+    label: 'make1 — Θέρμη, Κλήση',
+    text: `ΜΕ ΑΠΟΔΕΙΕΗ
+ΕΛΛΗΝΙΚΗ ΔΗΜΟΚΡΑΤΙΑ Θέρμη 6 /11 /2026
+Ε Λ Λ Η Ν Ι Κ Η Α ΣΤΥ Ν Ο Μ Ι Α
+ΔΙΕΥΘΥΝΣΗ ΤΡΟΧΑΙΑΣ ΘΕΣ/ΝΙΚΗΣ
+ΤΜΗΜΑ ΤΡΟΧΑΙΑΣ ΘΕΡΜΗΣ ΘΕΣ/ΝΙΚΗΣ ΑΣΤΥΝΟΜΙΚΟ ΤΜΗΜΑ
+ΤΑΧ. Δ/ΝΣΗ : ΚΡΑΤΙΚΟΣ ΑΕΡΟΛΙΜΕΝΑΣ ΚΑΛΑΜΑΡΙΑΣ
+ΘΕΣΣΑΛΟΝΙΚΗΣ ΜΑΚΕΔΟΝΙΑ ΤΑΞΙΑΡΧΩΝ 1 55132 ΚΑΛΑΜΑΡΙΑΣ
+TK.: 55103 Τηλ.2310028564. POL 3244632 ΚΑΛΑΜΑΡΙΑΣ ΘΕΣΣΑΛΟΝΙΚΗΣ
+Αρμόδιος: ΑΝΘ/ΜΟΣ ΠΑΝΤΕΛΗΣ ΣΩΤΗΡΙΟΣ
+Αριθ. Πρωτ : 2515/11Φ/6912-α'
+ΘΕΜΑ: Εφαρμογή Κ.Ο.Κ. - Σ.Ε.Σ.Ο./Επίδοση κλήσης»
+ΣΧΕΤ.: a) Άρθρα 24 και 107 N.5209/2025 KΟΚ
+1) Σας αποστέλλουμε συνημμένα την υπ' αριθ. 220400162827 από 10/12/2025 Πράξη
+Βεβαίωσης Παράβασης - Κλήση σε τρία (3) αντίτυπα που αφορά το υπ' αριθμ ΧκΝ-9999 Ι.Χ.Ε.,
+2) Από τον τερματικό σε συνδυασμό με τον Γ.Γ.Π.Σ της Υπηρεσίας μας, προκύπτει ότι το ανωτέρω
+όχημα ανήκει στον/ην, ΜΟΥΖΑΛΑ ΔΗΜΗΤΡΙΟ ΤΟΥ ΓΕΩΡΓΙΟΥ κάτοικο επί της οδού Αΐδινίου
+12,Καλαμαριά Θεσσαλονίκης, περιοχή αρμοδιότητάς σας.`,
+    expected: { docType:'Κλήση', plate:'ΧΚΝ9999', name:'ΜΟΥΖΑΛΑ ΔΗΜΗΤΡΙΟ', service:'Τμήμα Τροχαίας ΘΕΡΜΗΣ', removalDays:null, removalWhat:null, article:'24', vDate:null }
+  },
+  make2: {
+    label: 'make2 — Θέρμη, Κλήση',
+    text: `ΜΕ ΑΠΟΔΕΙΕΗ SO
+ΕΛΛΗΝΙΚΗ ΔΗΜΟΚΡΑΤΙΑ Θέρμη 13 /f1 /2026
+ΕΛΛΗΝΙΚΗ ΑΣΤΥΝΟΜΙΑ
+ΔΙΕΥΘΥΝΣΗ ΤΡΟΧΑΙΑΣ ΘΕΣ/ΝΙΚΗΣ
+ΤΜΗΜΑ ΤΡΟΧΑΙΑΣ ΘΕΡΜΗΣ ΘΕΣ/ΝΙΚΗΣ ΑΣΤΥΝΟΜΙΚΟ ΤΜΗΜΑ ΚΑΛΑΜΑΡΙΑΣ
+Αριθ. Πρωτ : 2515/11Φ/6918-α'
+1) Σας αποστέλλουμε συνημμένα την υπ' αριθ. 220400162833 από 10/12/2025 Πράξη
+Βεβαίωσης Παράβασης - Κλήση σε τρία (3) αντίτυπα που αφορά το υπ' αριθμ ΚΙκ-4307 Ι.Χ.Ε.,
+2) Από τον τερματικό σε συνδυασμό με τον Γ.Γ.Π.Σ της Υπηρεσίας μας, προκύπτει ότι το ανωτέρω
+όχημα ανήκει στον/ην, ΡΑΜΟΥ ΠΑΥΛΙΝΑ τΟΥ ΖΗΝΩΝ κάτοικο επί της οδού Μητρ. Καλλίδου
+67,Καλαμαριά Θεσσαλονίκης, περιοχή αρμοδιότητάς σας.
+6) Κατά την επίδοση της κλήσης να αφαιρέσετε επί τόπου την άδεια οδήγησης του παραβάτη οδηγού
+για (30) ημέρες.`,
+    expected: { docType:'Κλήση', plate:'ΚΙΚ4307', name:'ΡΑΜΟΥ ΠΑΥΛΙΝΑ', service:'Τμήμα Τροχαίας ΘΕΡΜΗΣ', removalDays:30, removalWhat:'license', article:null, vDate:null }
+  },
+  make3: {
+    label: 'make3 — Θέρμη, Κλήση (εταιρεία)',
+    text: `S ΜΕ ΑΠΟΔΕΙΕΗ
+Ε Λ Λ Η Θέρμη 13/11 /2026
+ΝΙ Κ Η Δ Η Μ Ο Κ Ρ Α ΤΙ Α
+Ε Λ Λ Η ΝΙ Κ Η Α Σ ΤΥ Ν Ο ΜΙ Α ΑΣΤΥΝΟΜΙΚΟ ΤΜΗΜΑ
+ΔΙΕΥΘΥΝΣΗ ΤΡΟΧΑΙΑΣ ΘΕΣ/ΝΙΚΗΣ ΚΑΛΑΜΑΡΙΑΣ
+ΤΜΗΜΑ ΤΡΟΧΑΙΑΣ ΘΕΡΜΗΣ ΘΕΣ/ΝΙΚΗΣ
+Αριθ. Πρωτ : 2515/11Φ/7117-A
+1) Σας αποστέλλουμε συνημμένα την υπ' αριθ. 220400162745 από 16/12/2025 Πράξη
+Βεβαίωσης Παράβασης - Κλήση σε τρία (3) αντίτυπα που αφορά το υπ' αριθμ ΝA-3713 1.Χ.Ε.
+2) Από τον τερματικό σε συνδυασμό με τον Γ.Γ.Π.Σ της Υπηρεσίας μας, προκύπτει ότι το ανωτέρω
+όχημα ανήκει συην εταιρεία "ΥΦΗ Α.Ε.Β.Ε."Γ ΠΟυ εδρεύει επί της οδού Μαυρομάτη 15 και
+Κακουλίδη 3 Καλαμαριά, περιοχής αρμοδιότητάς σας.
+6) Κατά την επίδοση της κλήσης να αφαιρέσετε επι τόπου την άδεια οδήγησης του παραβάτη οδηγού
+για τριάντα (30) ημέρες.`,
+    expected: { docType:'Κλήση', plate:'ΝΑ3713', name:'ΥΦΗ Α.Ε.Β.Ε.', service:'Τμήμα Τροχαίας ΘΕΡΜΗΣ', removalDays:30, removalWhat:'license', article:'24', vDate:null }
+  },
+  make4: {
+    label: 'make4 — Καλλικράτεια, Απόφαση (εταιρεία)',
+    text: `Νέα Καλλικράτεια, 13 Νοεμβρίου 2026
+ΕΛΛΗΝΙΚΗ ΔΗΜΟΚΡΑΤΙΑ
+ΥΠΟΥΡΓΕΙΟ ΠΡΟΣΤΑΣΙΑΣ ΤΟΥ ΠΟΛΙΤΗ
+ΑΡΧΗΓΕΙΟ ΕΛΛΗΝΙΚΗΣ ΑΣΤΥΝΟΜΙΑΣ Επιβολή Διοικητικής Ποινής
+ΑΣΤΥΝΟΜΙΚΟ ΤΜΗΜΑ ΚΑΛΛΙΚΡΑΤΕΙΑΣ
+Αριθ. Πρωτ.: 2515/11/1663-β
+ΑΠ Ο Φ Α Σ Η
+με αριθμό 20/2026
+Στη Νέα Καλλικράτεια, σήμερα την 13" του μηνός Νοεμβρίου του έτους 2026,
+αριθ. 455900027850 . από . 04/08/2026 πράξη βεβαίωσης παράβασης του Αρχ/κα ΕΥΣΤAΘΙΑΔΗ
+Χρήστου της Υπηρεσίας μας, σύμφωνα με την οποία την 04/08/2026 και ώρα 23:05 ,κατελήφθη το υπ' αριθμ.
+XZZ-5937 IXE μισθωμένο το οποίο ανήκει στην έταιρεία LEASEPLAN ΗELLAS MΟΝΟΠΙΡΟΣΩΠΗ AE ,
+στον ΚΑΝΙΟγΡΑ Δήμο του Στέφανου κάτοικος Γενηματά αρ. 12
+ρυθμιστική πινακίδα P-40.
+ΑΠΟΦΑΣΙΖΕΙ
+Την αφαίρεση της άδειας ικανότητας οδήγησης του ΚΑΝΙΟΥΡΑ Δήμου του Στέφανου για χρονικό διάστημα
+δέκα (10) ημερών.`,
+    expected: { docType:'Απόφαση', plate:'ΧΖΖ5937', name:'ΛΕΑΣΕΠΛΑΝ ΗΕΛΛΑΣ ΜΟΝΟΠΙΡΟΣΩΠΗ ΑΕ', service:'Αστυνομικό Τμήμα ΚΑΛΛΙΚΡΑΤΕΙΑΣ', removalDays:10, removalWhat:'license', article:null, vDate:'2026-08-04' }
+  },
+  make5: {
+    label: 'make5 — Πέλλας, Απόφαση (δίκυκλο)',
+    text: `Γιαννιτσά, 16 Σεπτεμβρίου 2024
+ΕΛΛΗΝΙΚΗ ΔΗΜΟΚΡΑΤΙΑ
+ΥΠΟΥΡΓΕΙΟ ΠΡΟΣΤΑΣΙΑΣ ΤΟΥ ΠΟΛΙΤΗ Δριθμός Απόφασης : 73 / 2024
+ΑΡΧΗΓΕΙΟ ΕΛΛΗΝΙΚΗΣ ΑΣΤΥΝΟΜΙΑΣ
+ΔΙΕΥΘΥΝΣΗ ΑΣΤΥΝΟΜΙΑΣ ΠΕΛΛΑΣ
+ΤΜΗΜΑ ΤΡΟΧΑΙΑΣ ΠΕΛΛΑΣ
+AΡΙΘ.IΡΩT. : 2515 /11/24/1974γ
+ΑΠΟΦΑΣΗ ΕΠΙΒΟΛΗΣ ΔΙΟΙΚΗΤΙΚΗΣ ΠΟΙΝΗΣ
+4.- Την υπ. αριθ. 435800138820 από 31-05-2024 πράξη βεβαίωσης παράβασης της Υπηρεσίας μας,
+την 31-05-2024 και ώρα 18:09 στα Γιαννιτσά Πέλλας επί της οδού Γκ. Γιώτα 17, διαπιστώθηκε η υπ' αρίθ. NIT 0806
+δίκυκλη μοτοσικλέτα, ιδιοκτησίας του ΚΟγΚΑκΗ Σταύρου του Νικολάου και της Στεργιανής, γεν. την 24-07-1964
+στα Γιαννιτσά Πέλλας κάτοικος Ευόσμου Θεσσαλονίκης οδού Κιλκισίου 6
+6.- Το γεγονός ότι η ανωτέρω πράξη παράβασης των διατάξεων του Π.Δ. 237/1986 όπως τροποποιήθηκε και ισχύει
+επισύρει την αφαίρεση της άδειας ικανότητας οδηγήσεως του οδηγού, καθώς και την αφαίρεση της άδειας κυκλοφορίας
+μετά των κρατικών πινακίδων κυκλοφορίας του οχήματος για έξι (6) μήνες.
+ΑΠΟΦΑΣΙΖΕΙ
+1.- - Επιβάλλουμε την διοικητική ποινή αφαίρεσης της αδείας κυκλοφορίας μετά της κρατικής πινακίδας
+κυκλοφορίας της υπ' αρίθ. ΝIT - 0806 δίκυκλης μοτοσικλέτας, για χρονικό διάστημα έξι (6) μηνών.`,
+    expected: { docType:'Απόφαση', plate:'ΝΙΤ0806', name:'ΚΟΓΚΑΚΗ ΣΤΑΥΡΟΥ', service:'Τμήμα Τροχαίας ΠΕΛΛΑΣ', removalDays:180, removalWhat:'both', article:null, vDate:'2024-05-31' }
+  },
+  make6: {
+    label: 'make6 — Χαλκηδόνα, Κλήση',
+    text: `Ε Λ Λ Η ΝΙ ΚΗ Δ Η Μ Ο Κ Ρ ΑΤΙ Α Χαλκηδόνα, 17 Νοεμβρίου 2026
+ΥΠΟΥΡΓ ΕΙΟ ΠΡΟΣΤΑΣΙΑΣ ΤΟΥ ΠΟΛΙΤΗ
+ΑΡΧΗΓ ΕΙΟ ΕΛΛΗΝΙΚΗΣΑ ΑΣΤΥΝΟΜΙΑΣ
+ΔΙΕΥΘΥ ΝΣΗ ΤΡΟΧΑΙΑΣ ΘΕΣΝΙΚΗΣ
+Τ ΜΗΜΑ ΤΡΟΧΑΙΑΣ ΧΑΛΚΗΔΟΝΟΣ
+Αριθ. πρωτ.: 2516/4A/3024-α
+ΘΕΜΑ: "Εφαρμογή Κ.Ο.Κ. - Σ.Ε.Σ.Ο."
+1 Διαβιβάζεται η υπ' αριθ. 220700118701 από 10/02/2026 πράξη βεβαίωσης παράβασης-κλήσης, σε τρία (3)
+αντίτυπα, με μία (1) φωτογραφία, που αφορά υπερβολική ταχύτητα (παράβαση άρθρου 24 παρ.9γ Ν.5209/2025
+Κ.Ο.Κ.) και παρακαλούμε για εφαρμογή του άρθρου 7 Π.Δ. 287/24-8-2001, αφού εξακριβώσετε ποιος οδηγούσε
+το υπ' αριθμ ΝKΡ-6188 ΙΧΕ που αναγράφεται στην κλήση, κατά τον χρόνο παράβασης:
+β) Επιδώσετε στον παραβάτη οδηγό το ένα (1) αντίτυπο (ροζ), ενημερώνοντάς τον ότι για την συγκεκριμένη
+παράβαση, υπέρβαση του ανώτατου ορίου ταχύτητας των 50 χλμ/ώρα της οδού, με πάνω από 50χλμ/ω,
+προβλέπεται αφαίρεση της αδείας ικανότητας οδηγήσεως για εξήντα (60) ημέρες
+2. Από το ηλεκτρονικό αρχείο της Υπηρεσίας μας, προκύπτει ότι ιδιοκτήτης του παραπάνω οχήματος είναι 0
+ΧΑΤΖΗΚΩΣΤΗΣ Ρφαήλ-Αθανάσιος του Χρήστου , κατ. Βλαχερών 22-Καλαμαριά.`,
+    expected: { docType:'Κλήση', plate:'ΝΚΡ6188', name:'ΧΑΤΖΗΚΩΣΤΗΣ ΡΦΑΗΛ ΑΘΑΝΑΣΙΟΣ', service:'Τμήμα Τροχαίας ΧΑΛΚΗΔΟΝΟΣ', removalDays:60, removalWhat:'license', article:'24', vDate:null }
+  },
+  make7: {
+    label: 'make7 — Θεσσαλονίκη, Κλήση',
+    text: `ΜΕ ΛΠΟΛΕΙΞΗ
+ΑΝΙΚΗ ΔΗΜΟΚΡΑΤΙΑ Θεσσαλονίκη, 25/05/2026
+ΛΛΗΝΙΚΗ ΑΣΤΥΝΟΜΙΑ 1020) 2442/4
+ΝΣΗ ΤΡΟΧΑΙΑΣ ΘΕΣ/ΝΙΚΗΣ
+ΔΙΕΥΘΥΝΣΗ ΤΡΟΧΑΙΑΣ ΘΕΣΣΑΛΟΝΙΚΗΣ
+Αριθ. Πρωτ.: 2515 / 6Φ / 2/ 6175-α'.
+ΘΕΜΑ: Εφαφμογή Κ.Ο.Κ.-Σ.Ε.Σ.Ο.»
+1.- Σας διαβιβάζουμε την υπ' αριθ. 220001210175 από 23/10/2025 Πράξη Βεβαίωσης Παφάβασης - κλήση σε τρία (3)
+αντίτυπα με μία (1) φωτογραφία που αφορά υπερβολική ταχύτητα (παράβαση άφθρου 24 κ.0.κ.) και
+παρακαλούμε σε εφαφμογή του άφθρου 7 Π.Δ. 287/24-8-2001, αφού εξακριβώσετε ποιος οδηγούσε το υπ' αφιθ.
+MNΒ 6893 1.Χ.Ε. αυτ/το, που αναγράφεται στην κλήση κατά το χρόνο παφάβασης:
+β) Επιδώσετε στον παραβάτη οδηγό το ένα (1) αντίτυπο (το ροζ μαζί με την εντολή ταχυπληρωμής), στον οποίο
+να επιδείξετε τη συνημμένη στο έγγραφο φωτογραφία σε περίπτωση που επιθυμεί ή αμφισβητεί την
+παφάβαση και να τον ενημερώσετε ότι χφεώνεται με 5 βαθμούς ποινής, επειδή η παράβαση περιλαμβάνεται
+στο Σ.Ε.Σ.Ο και αφαιφείται η Α.Ι.Ο. του για είκοσι (20) ημέρες.
+2.- Από το ηλεκτρονικό Αρχείο της Υπηρεσίας μας, προκύπτει ότι ιδιοκτήτης του παραπάνω οχήματος είναι η
+ΓΩΤΤΗ Ευθυμία του Κωνσταντίνου, κάτοικος Βας. Γεωργίου 12 - Θεσσαλονίκη.`,
+    expected: { docType:'Κλήση', plate:'ΜΝΒ6893', name:'ΓΩΤΤΗ ΕΥΘΥΜΙΑ', service:'Διεύθυνση Τροχαίας ΘΕΣΣΑΛΟΝΙΚΗΣ', removalDays:20, removalWhat:'license', article:'24', vDate:null }
+  },
+  make8: {
+    label: 'make8 — Λητής, Κλήση',
+    text: `Α.Τ. ΚΑΛΑΜ X. 2026
+ΕΙΣΟΛ ΟΣ 27 NOE.
+ΕΛΛΗΝΙΚΗ ΔΗΜΟΚΡΑΤΙΑ Λητή, 19 Νοεμβρίου 2026
+ΕΛΛΗΝΙΚΗ ΑΣΤΥΝΟΜΙΑ
+ΓΕΝΙΚΗ ΑΣΤΥΝ. ΔΙΕΥΘΥΝΣΗ ΘΕΣ/ΝΙΚΗΣ
+ΔΙΕΥΘΥΝΣΗ ΤΡΟΧΑΙΑΣ ΘΕΣ/ΝΙΚΗΣ ΑΣΤΥΝΟΜΙΚΟ ΤΜΗΜΑ ΚΑΛΑΜΑΡΙΑΣ
+ΤΜΗΜΑ ΤΡΟΧΑΙΑΣ ΛΗΤΗΣ
+ΑΡΜΟΔΙΟΣ: Αρχ/κας ΒΑΣΙΛΕΙΑΔΗΣ Αχιλλέας.
+'ΑΡΙΘ.ΠΡΩΤ: 2518/6Α/26/718-α
+ΘΕΜΑ: Εφαρμογή Κ.Ο.Κ. Σ.Ε.Σ.Ο.»
+1. Σας διαβιβάζουμε την υπ' αριθμ. 220600123718 από 19/11/2026 πράξη βεβαίωσης παράβασης-κλήσης, σε
+τρία (3) αντίτυπα, με μία (1) φωτογραφία, που αφορά υπερβολική ταχύτητα (παράβαση άρθρου 24 κ.0.κ.)
+και παρακαλούμε σε εφαρμογή του άρθρου 7 Π.Δ. 287/24-8-2001, αφού εξακριβώσετε ποιος οδηγούσε το
+υπ' αριθμ. ΝΕΡ-2078 ΕΙΧ που αναγράφεται στην κλήση, κατά τον χρόνο παράβασης, την 9/4/2026
+β) Επιδώσετε στον παραβάτη οδηγό το ροζ αντίτυπο, στον οποίο να επιδείξετε την συνημμένη στο έγγραφο
+φωτογραφία σε περίπτωση που επιθυμεί ή αμφισβητεί την παράβαση και με σχετική έκθεση προβείτε
+στην αφαίρεση της αδείας ικανότητας οδηγήσεως του παραβάτη οδηγού για τριάντα (30) ημέρες,
+Από το ηλεκτρονικό αρχείο της Υπηρεσίας μας, προκύπτει ότι ιδιοκτήτης του παραπάνω οχήματος είναι 0
+ΚΟΥΤΣΟΚΩΣΤΑΣ Βασίλειος του Κωνσταντίνου.`,
+    expected: { docType:'Κλήση', plate:'ΝΕΡ2078', name:'ΚΟΥΤΣΟΚΩΣΤΑΣ ΒΑΣΙΛΕΙΟΣ', service:'Τμήμα Τροχαίας ΛΗΤΗΣ', removalDays:30, removalWhat:'license', article:'24', vDate:'2026-04-09' }
+  }
+};
+
+/* ============================================================ RUN TESTS ============================================================ */
+function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function normP(p){return p?String(p).replace(/-/g,'').toUpperCase():null;}
+
+function compareField(key,exp,act){
+  const e=exp==null?null:(key==='plate'?normP(exp):String(exp).toUpperCase().trim());
+  const a=act==null?null:(key==='plate'?normP(act):String(act).toUpperCase().trim());
+  if(exp==null) return {status:a==null?'ok':'extra',e,a};
+  if(a==null) return {status:'missing',e,a};
+  if(e===a) return {status:'ok',e,a};
+  return {status:'diff',e,a};
+}
+
+const COMPARE_FIELDS=['docType','plate','name','service','removalDays','removalWhat','article','vDate'];
+let totalChecks=0,totalOk=0,critW=0,warnW=0,totalFixes=0;
+const summaryEl=document.getElementById('summary');
+const resultsEl=document.getElementById('results');
+
+for(const [id,sample] of Object.entries(SAMPLES)){
+  let result;
+  try{result=OcrParser.parseDocument(sample.text);}
+  catch(e){resultsEl.innerHTML+=`<div class="body bad">Σφάλμα ${id}: ${esc(e.message)}</div>`; continue;}
+  const f=result.fields;
+  const actual={docType:f.docType,plate:f.plate,name:f.name,service:f.service,removalDays:f.removalDays,removalWhat:f.removalWhat,article:f.article,vDate:f.violationDate};
+
+  let sChecks=0,sOk=0;
+  const rows=COMPARE_FIELDS.map(key=>{
+    const c=compareField(key,sample.expected[key],actual[key]);
+    if(sample.expected[key]!=null){sChecks++; totalChecks++; if(c.status==='ok'){sOk++; totalOk++;}}
+    return `<tr class="${c.status==='ok'?'':'row-bad'}">
+      <td class="mono">${esc(key)}</td>
+      <td class="mono">${esc(c.e==null?'—':c.e)}</td>
+      <td class="mono">${esc(c.a==null?'—':c.a)}</td>
+      <td class="${c.status==='ok'?'ok':'bad'}">${{ok:'✓',missing:'✗ missing',diff:'✗ diff',extra:'+ extra'}[c.status]}</td>
+    </tr>`;
+  }).join('');
+
+  const warningsHtml=result.warnings.map(w=>{
+    if(w.severity==='critical')critW++;
+    if(w.severity==='warn')warnW++;
+    return `<li><span class="badge ${esc(w.severity)}">${esc(w.code)}</span>${esc(w.msg)}</li>`;
+  }).join('');
+  totalFixes+=result.fixes.length;
+
+  const fixesHtml=result.fixes.length
+    ? result.fixes.map(x=>`<li class="mono">${esc(x.from)} → ${esc(x.to)} <span class="muted">(${esc(x.type)})</span></li>`).join('')
+    : '<li class="muted">—</li>';
+
+  const status=sChecks===sOk?'ok':(sOk>=Math.ceil(sChecks*0.6)?'warn':'bad');
+  const statusLabel=sChecks===sOk?'✓ ΟΛΑ':(sOk>=Math.ceil(sChecks*0.6)?`~ ${sOk}/${sChecks}`:`✗ ${sOk}/${sChecks}`);
+
+  resultsEl.innerHTML+=`
+    <details ${status==='bad'?'open':''}>
+      <summary>
+        <span class="sample-title">${esc(sample.label)}</span>
+        <span class="pill ${status}">${statusLabel}</span>
+        <span class="score">warnings: ${result.warnings.length} · fixes: ${result.fixes.length}</span>
+      </summary>
+      <div class="body">
+        <h3>Σύγκριση πεδίων</h3>
+        <table>
+          <thead><tr><th>Πεδίο</th><th>Expected</th><th>Actual</th><th>Αποτέλεσμα</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+        <div class="info-row">
+          <div><h3>Warnings (${result.warnings.length})</h3><ul class="wlist">${warningsHtml||'<li class="muted">—</li>'}</ul></div>
+          <div><h3>OCR Fixes (${result.fixes.length})</h3><ul class="wlist">${fixesHtml}</ul></div>
+        </div>
+        <h3>Πλήρες output</h3>
+        <pre>${esc(JSON.stringify(result.fields,null,2))}</pre>
+      </div>
+    </details>`;
+}
+
+const pct=totalChecks?Math.round(100*totalOk/totalChecks):0;
+summaryEl.innerHTML=`
+  <div><div class="n">${pct}%</div><div class="l">Score</div></div>
+  <div><div class="n">${totalOk}/${totalChecks}</div><div class="l">Πέρασαν</div></div>
+  <div><div class="n" style="color:var(--bad)">${critW}</div><div class="l">Critical</div></div>
+  <div><div class="n" style="color:var(--warn)">${warnW}</div><div class="l">Warnings</div></div>
+  <div><div class="n" style="color:var(--info)">${totalFixes}</div><div class="l">OCR fixes</div></div>
+`;
+</script>
+</body>
+</html>
