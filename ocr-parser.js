@@ -4,6 +4,9 @@
    - Διεύθυνση κατοικίας: ΠΟΤΕ από την κεφαλίδα του εγγράφου (Διεύθυνση Τροχαίας, Ταξιαρχών 1)· αγνοεί το «διεύθυνση κατοικίας του οδηγού»
    - Ημερομηνία παράβασης: «κατά τον χρόνο παράβασης, την 9/4/2026» (χωρίς ώρα)
    - Αριθμός πράξης «αριθμ.», πρωτόκολλο αποστολέα «ΑΡΙΘ.ΠΡΩΤ:», είδος «που αφορά …»
+   Διορθώσεις v9.1 (έγγραφο «Επίδοση κλήσης», π.χ. Τροχαία Θέρμης):
+   - Πινακίδα με «αριθμ» και μικτά γράμματα (Νκχ-3694)· ημέρες αφαίρεσης «για (20) ημέρες», χωρίς να μπερδεύεται με το «εξήντα (60) ημερολογιακές» της πληρωμής
+   - Ιδιοκτήτης μετά το «ανήκει στον/ην»· διεύθυνση «κάτοικο επί της οδού Νικοπόλεως 43, Καλαμαριά»· ο τόπος παράβασης δεν παίρνει ποτέ τη διεύθυνση κατοικίας
    v8
    parseDocument(κείμενο) -> { fields, warnings }
    toForm(αποτέλεσμα) -> τιμές για τη φόρμα
@@ -174,7 +177,7 @@
     // 1) ΑΥΣΤΗΡΟ anchor: «υπ' αριθ.» / «υπ αριθ.» / «αρ. κυκλοφορίας» / «οδηγός του»
     //    Το επόμενο token μετά το anchor είναι η πινακίδα. Δεν ψάχνουμε αλλού μέσα στο context.
     const anchors = [
-      /υπ\s*['’΄`]?\s*αριθ\.?\s*/ig,
+      /υπ\s*['’΄`]?\s*αριθμ?\.?\s*/ig,
       /αριθ\.?\s*κυκλοφοριας\s*/ig,
       /οδηγος\s+του\s+υπ\.?\s*αριθ\.?\s*/ig
     ];
@@ -183,7 +186,7 @@
       while ((a = re.exec(flat))) {
         const tail = flat.slice(a.index + a[0].length, Math.min(flat.length, a.index + a[0].length + 40));
         // Παίρνουμε το ΠΡΩΤΟ token σχήματος XXX-XXXX (όχι αριθμό πράξης 12 ψηφίων)
-        const m = tail.match(/^\s*([Α-ΩA-Z0-9]{3})\s*[-‐‑‒–—]?\s*([Α-ΩA-Z0-9]{4})(?![0-9Α-ΩA-Z])/i);
+        const m = tail.match(/^\s*([Α-Ωα-ωA-Za-z0-9]{3})\s*[-‐‑‒–—]?\s*([Α-Ωα-ωA-Za-z0-9]{4})(?![0-9Α-Ωα-ωA-Za-z])/i);
         if (m) {
           const p = plateCandidate(m[1] + '-' + m[2]);
           if (p) return p;
@@ -192,7 +195,7 @@
     }
     // 2) Fallback: πινακίδα με παύλα οπουδήποτε (η παύλα είναι ισχυρή ένδειξη)
     let m;
-    const dashed = /(?<![A-Za-zΑ-Ωα-ω0-9])([Α-ΩA-Z]{3})\s*[-‐‑‒–—]\s*([0-9]{4})(?![0-9])/g;
+    const dashed = /(?<![A-Za-zΑ-Ωα-ω0-9])([Α-Ωα-ωA-Za-z]{3})\s*[-‐‑‒–—]\s*([0-9]{4})(?![0-9])/g;
     while ((m = dashed.exec(flat))) {
       const p = plateCandidate(m[1] + '-' + m[2]);
       if (p) return p;
@@ -222,8 +225,16 @@
 
   function parseDays(flat, warnings) {
     // «τριάντα (30) ημερών» / «τριάντα (80). ημερών» / «τριάντα ημερών»
-    const reAlone = new RegExp('(' + DAY_RE + ')' + GAP + '(?:\\([^)]{0,8}\\))?' + GAP + 'ημερ', 'i');
-    let m = flat.match(reAlone);
+    // Η προθεσμία πληρωμής («εξήντα (60) ημερολογιακές ημέρες», «εντός εξήντα ημερών») δεν είναι διάρκεια αφαίρεσης.
+    const reAlone = new RegExp('(' + DAY_RE + ')' + GAP + '(?:\\([^)]{0,8}\\))?' + GAP + 'ημερ(?!ολογιακ)', 'ig');
+    const remAt = flat.search(/αφαιρεσ[α-ω]*[^.]{0,60}αδεια|αφαιρεσ[α-ω]*\s+της\s+αδειας/i);
+    let m = null, firstAny = null, mm;
+    while ((mm = reAlone.exec(flat))) {
+      if (/εντος\s*$/i.test(flat.slice(Math.max(0, mm.index - 14), mm.index))) continue;
+      if (!firstAny) firstAny = mm;
+      if (remAt < 0 || mm.index >= remAt - 220) { m = mm; break; }
+    }
+    if (!m) m = firstAny;
     if (!m) {
       const reWord = new RegExp(
         '(?:χρονικο|χρονο)' + GAP + '(?:διαστημα|διαστη|διασ|διαση)' + GAP +
@@ -233,9 +244,9 @@
     }
     if (!m) {
       // Εφεδρικό: μόνο αριθμητικά («για 40 ημέρες» ή «χρονικό διάστημα 40 ημερών»), και μόνο κοντά στη φράση της αφαίρεσης, ώστε να μη διαβαστούν άλλες προθεσμίες του εγγράφου.
-      const a = flat.search(/αφαιρεση[^.]{0,60}αδειας|αφαιρεση\s+αδειας/i);
+      const a = flat.search(/αφαιρεσ[α-ω]*[^.]{0,60}αδεια|αφαιρεσ[α-ω]*\s+αδειας/i);
       const near = a >= 0 ? flat.slice(a, a + 260) : '';
-      const nm = near.match(/(?:για|διαστημα)\s+(\d{1,3})\s*ημερ/i);
+      const nm = near.match(/(?:για|διαστημα)\s+\(?\s*(\d{1,3})\s*\)?\s*ημερ(?!ολογιακ)/i);
       if (nm && +nm[1] >= 1 && +nm[1] <= 366) { warnings.push('Ημέρες: βρέθηκαν μόνο αριθμητικά (' + nm[1] + '), όχι ολογράφως — επιβεβαίωσε.'); return +nm[1]; }
       warnings.push('Ημέρες αφαίρεσης: δεν βρέθηκε ολογράφως διάρκεια.'); return null;
     }
@@ -273,8 +284,14 @@
     const anchor = plusM || spaceM || kmM;
     if (!anchor) {
       // Παράβαση σε οδό χωρίς χιλιομετρική θέση: «στην οδό Εγνατία 24». Απαιτείται το «στην/επί της», ώστε να μη διαβαστεί η κατοικία του ιδιοκτήτη.
-      const st = flat.match(/(?:στην|στη|επι\s+της|επι)\s+(?:οδ(?:ος|ου|ο)?|λεωφ(?:ορου|ορος)?)\s+([Α-Ωα-ωA-Za-z]{3,}(?:\s+[Α-Ωα-ωA-Za-z]{3,}){0,4}?)\s+(\d{1,3}[Α-Ωα-ω]?)(?![0-9])/i);
-      return st ? tone(flat, orig, st[1].trim()) + ' ' + st[2] : null;
+      const reSt = /(?:στην|στη|επι\s+της|επι)\s+(?:οδ(?:ος|ου|ο)?|λεωφ(?:ορου|ορος)?)\s+([Α-Ωα-ωA-Za-z]{3,}(?:\s+[Α-Ωα-ωA-Za-z]{3,}){0,4}?)\s+(\d{1,3}[Α-Ωα-ω]?)(?![0-9])/ig;
+      let st;
+      while ((st = reSt.exec(flat))) {
+        // «κάτοικο επί της οδού …» / «κάτοικος της οδού …» είναι η κατοικία του ιδιοκτήτη, όχι ο τόπος της παράβασης.
+        if (/(?:κα{1,2}τοικ|εδρευ)[α-ωΑ-Ω]*\s*[,.:]?\s*$/i.test(flat.slice(Math.max(0, st.index - 30), st.index))) continue;
+        return tone(flat, orig, st[1].trim()) + ' ' + st[2];
+      }
+      return null;
     }
     // Ο δρόμος αναζητείται μόνο κοντά στη χιλιομετρική θέση (όχι σε όλο το κείμενο)
     const w0 = Math.max(0, anchor.index - 90);
@@ -480,7 +497,7 @@
 
   // Επιστρέφει { owners: [ {name, father, rel}, … ], index } με index = θέση της λέξης «ιδιοκτήτη/ιδιοκτητών»
   function findOwner(flat) {
-    const anchor = /(?:στοιχεια\s+)?[α-ω]{0,4}διοκ[α-ω]{0,12}/ig;
+    const anchor = /(?:στοιχεια\s+)?[α-ω]{0,4}διοκ[α-ω]{0,12}|ανηκ(?:ει|ουν)\s+(?:στον|στην|στους)?(?:\s*\/\s*ην)?\s*[,:]?/ig;
     let m;
     while ((m = anchor.exec(flat))) {
       const from = m.index + m[0].length;
@@ -496,10 +513,54 @@
         const k = region.search(/\sκαι\s+(?=[Α-Ωα-ωA-Za-z]{3,}\s+[Α-Ωα-ωA-Za-z]{3,})/i);
         if (k > 0) segs = [region.slice(0, k), region.slice(k).replace(/^\s*και\s+/i, '')];
       }
-      const owners = segs.map(parseOwnerSeg).filter(Boolean).slice(0, 2);
+      // Πρόσωπο χωρίς «ΤΟΥ/ΤΗΣ + πατρώνυμο» δεν γίνεται δεκτό: προτιμάμε κενό πεδίο από λάθος όνομα («ΕΝΕΡΓΗΣΕΤΕ ΣΥΜΦΩΝΑ»).
+      const owners = segs.map(parseOwnerSeg).filter(o => o && o.father).slice(0, 2);
       if (owners.length) return { owners, name: owners[0].name, patronymic: owners[0].father, index: m.index, endIndex: from + (kat > 0 ? kat : region.length) };
     }
+    return findOwnerStructural(flat) || findCompany(flat);
+  }
+
+  // Δομική αναζήτηση: «ΕΠΩΝΥΜΟ Όνομα του Πατρώνυμου» οπουδήποτε στο κείμενο, όποια κι αν είναι η φράση γύρω του
+  // («ανήκει στον/ην,», «κατελήφθη ο», «μισθωμένο στον», «ιδιοκτησίας»). Το επώνυμο πρέπει να είναι με κεφαλαία.
+  const HEAD_STOP = /^(ΠΡΟΣΤΑΣΙΑΣ|ΥΠΟΥΡΓΕΙΟ|ΥΠΟΥΡΓΟΣ|ΠΟΛΙΤΗ|ΑΣΤΥΝΟΜ|ΔΙΕΥΘΥΝΣ|ΥΠΟΔΙΕΥΘΥΝΣ|ΤΜΗΜΑ|ΤΡΟΧΑΙΑ|ΥΠΗΡΕΣΙΑ|ΕΛΛΗΝΙΚ|ΘΕΣΣΑΛΟΝΙΚ|ΘΕΣ$|ΝΙΚΗΣ|ΚΑΛΑΜΑΡΙ|ΘΕΡΜΗ|ΔΗΜΟΚΡΑΤΙΑ|ΠΕΡΙΦΕΡΕΙΑΚ|ΜΑΚΕΔΟΝΙΑ|ΑΡΧΗΓΕΙΟ|ΥΠΟΥΡΓΕΙΟ|ΔΙΟΙΚΗΤ|ΑΜΕΣΗΣ|ΔΡΑΣΗΣ|ΑΡΜΟΔΙΟΣ|ΑΡΧ$|ΑΝΘ|ΑΣΤΥΝΟΜΟΣ|ΑΝΤΙΣΤΡΑΤΗΓΟΣ|ΥΠΟΣΤΗΡΙΞΗΣ)/;
+  function findOwnerStructural(flat) {
+    const re = /[Α-Ωα-ωA-Za-z]+/g; const tk = []; let m;
+    while ((m = re.exec(flat))) tk.push({ t: m[0], i: m.index, e: m.index + m[0].length });
+    for (let k = 2; k < tk.length - 1; k++) {
+      const rel = grTok(tk[k].t);
+      if (rel !== 'ΤΟΥ' && rel !== 'ΤΗΣ') continue;
+      const fa = grTok(tk[k + 1].t);
+      if (!(/^[Α-Ω]{3,16}$/.test(fa) && hasVowel(fa) && consonantRatio(fa) <= 0.85 && !OWNER_STOP.test(fa) && !/^(ΟΔΟΥ|ΟΔΟΣ|ΚΑΙ|ΠΟΛΙΤΗ|ΠΟΛΙΤΩΝ|ΠΡΑΞΗΣ|ΥΠΗΡΕΣΙΑΣ|ΔΙΕΥΘΥΝΣΗΣ|ΕΠΙΔΟΣΗΣ|ΠΑΡΑΒΑΣΗΣ|ΕΤΑΙΡΕΙΑΣ|ΑΔΕΙΑΣ|ΝΕΑΣ|ΠΑΡΟΥΣΑΣ|ΚΛΗΣΗΣ|ΑΠΟΦΑΣΗΣ)$/.test(fa))) continue;
+      // Όνομα: 2 ή 3 λέξεις πριν το «ΤΟΥ/ΤΗΣ»
+      const parts = []; let j = k - 1;
+      while (j >= 0 && parts.length < 3) {
+        const g = grTok(tk[j].t);
+        if (!nameTokenOk(g) || OWNER_FILLER.test(g) || HEAD_STOP.test(g)) break;
+        parts.unshift(g); j--;
+        if (tk[j + 1].i - (j >= 0 ? tk[j].e : 0) > 4 && j >= 0 && /[.;:]/.test(flat.slice(tk[j].e, tk[j + 1].i))) break;
+      }
+      if (parts.length < 2) continue;
+      const first = tk[k - parts.length];
+      if (first.t !== first.t.toUpperCase()) {
+        // Το OCR αλλοίωσε ένα γράμμα («ΚΑΝΙΟγΡΑ»): αν η ίδια λέξη υπάρχει καθαρή αλλού στο κείμενο, παίρνουμε εκείνη.
+        const clean = tk.find(u => u.t.length === first.t.length && u.t === u.t.toUpperCase() &&
+          Array.from(first.t).every((ch, q) => ch === ch.toUpperCase() ? grTok(ch) === grTok(u.t[q]) : true));
+        if (clean) parts[0] = grTok(clean.t);
+      }
+      const up = (first.t.match(/[Α-ΩA-Z]/g) || []).length;
+      if (!first || up < 3 || up / first.t.length < 0.75) continue;   // επώνυμο με κεφαλαία (ανεκτικότητα 1 γράμματος OCR: «ΚΑΝΙΟγΡΑ»)
+      return { owners: [{ name: parts.join(' '), father: fa, rel }], name: parts.join(' '), patronymic: fa, index: Math.max(0, first.i - 120), endIndex: tk[k + 1].e };
+    }
     return null;
+  }
+  // Νομικό πρόσωπο: «ανήκει στην εταιρεία Β. ΚΑΡΑΧΡΗΣΤΟΥ ΚΑΙ ΣΙΑ Ε.Β. που εδρεύει επί της οδού …»
+  const COMPANY_RE = /(?:ανηκει|ανηκουν|ιδιοκτησιας)\s+(?:στον\s*\/\s*ην\s*,?\s*)?(?:[α-ω]{2,5}\s+)?(?:εταιρει?α|εταιρια|επιχειρηση)\s+["“”«»']?([^;]{3,90}?)["“”«»']?\s*[,"“”«»']*\s*(?:[Α-Ωα-ω]\s+)?(?:που\s+εδρευ|εδρευ|με\s+εδρα|ΑΦΜ|Α\.Φ\.Μ)/i;
+  function findCompany(flat) {
+    const m = COMPANY_RE.exec(flat);
+    if (!m) return null;
+    const name = m[1].replace(/["“”«»]/g, '').replace(/\s+/g, ' ').replace(/^[,.\s]+|[,\s]+$/g, '');
+    if ((name.match(/[Α-Ω]/g) || []).length < 3) return null;
+    return { owners: [{ name: grTok(name).replace(/\s+/g, ' '), father: null, rel: null, company: true }], name: grTok(name), patronymic: null, index: m.index, endIndex: m.index + m[0].length, company: true };
   }
 
   // Διεύθυνση κατοικίας: «κάτοικος Καλαμαριάς, οδός Φιλαδελφείας 22», «κάτοικοι Καλαμαριάς Θεσσαλονίκης, Ανδρούτσου 9»,
@@ -511,19 +572,38 @@
   const ADDR_BAD = /ΔΙΕΥΘΥΝΣ|ΥΠΟΔΙΕΥΘΥΝΣ|ΤΜΗΜΑ|ΑΣΤΥΝΟΜ|ΤΡΟΧΑΙΑΣ|ΓΕΝΙΚΗ|ΠΡΟΣ$|^ΠΡΟΣ|ΥΠΗΡΕΣΙΑ|ΠΕΡΙΦΕΡΕΙΑΚ|ΘΕΣ\/ΝΙΚΗΣ/;
   // «την διεύθυνση κατοικίας του οδηγού στον οποίο…» είναι οδηγία προς τον αστυνομικό, όχι διεύθυνση.
   const ADDR_INSTR = /^(?:ια[sς]?)?\s*(?:του|της)\s+(?:οδηγου|παραβατη|οδηγων|ιδιοκτητη|οχηματος)/i;
+  // «κάτοικο επί της οδού Νικοπόλεως 43, Καλαμαριά Θεσσαλονίκης, περιοχή αρμοδιότητάς σας»: πρώτα ο δρόμος με αριθμό, μετά η πόλη.
+  function streetFirst(flat, orig, hasO, start) {
+    const rest = flat.slice(start, start + 200);
+    const hm = /^\s*\.?\s*(?:επι{1,2}\s+)?(?:της\s+)?οδ(?:ου|ος|ο)\s*(?=[Α-Ωα-ωA-Za-z])/i.exec(rest);
+    if (!hm) return null;
+    const bs = start + hm[0].length;
+    let body = flat.slice(bs, bs + 150);
+    const cut = /περιοχη|αρμοδιοτητ|(?:\d|[Α-Ωα-ω]{7,})\.\s|\s\d\)\s/i.exec(body);
+    if (cut) body = body.slice(0, cut.index);
+    const nm = /^(.+?)\s+(\d{1,3}(?:[-–]\d{1,3})?[Α-Ωα-ω]?)(?![0-9])\s*,?\s*(.*)$/.exec(body);
+    if (!nm || !/[Α-Ωα-ωA-Za-z]{3,}/.test(nm[1])) return null;
+    const o = (x, off) => hasO ? orig.slice(bs + off, bs + off + x.length) : x;
+    const street = fixLat(o(nm[1], 0)).replace(/\s+/g, ' ').trim();
+    const number = nm[2].replace(/[a-z]/g, ch => LATG[ch] || ch);
+    let city = null;
+    for (const t of (nm[3].match(/[Α-Ωα-ωA-Za-z]+/g) || [])) { const c = (t === t.toUpperCase()) ? cityOk(t) : cityKnownOnly(t); if (c) { city = (t !== t.toUpperCase() && t.toUpperCase() === c) ? t : c; break; } }
+    if (!city && nm[3]) city = (nm[3].match(/[Α-Ωα-ωA-Za-z]+/) || [null])[0];
+    return { city, street, number };
+  }
   function findAddress(flat, ownerIndex, orig) {
     const hasO = orig && orig.length === flat.length;
     const from = ownerIndex != null ? Math.max(0, ownerIndex) : 0;
     const win = flat.slice(from, Math.min(flat.length, from + 640));
     let res = null;
-    const km = /κατοικ(?:οι|ος|ου|ο|ων|ια|ιας)?(?![α-ω])/ig;
+    const km = /κα{1,2}τοικ(?:οι|ος|ου|ο|ων|ια|ιας)?(?![α-ω])|εδρευ[α-ω]*(?![α-ω])/ig;
     let am, hit = null;
     while ((am = km.exec(win))) {
       const after = win.slice(am.index + am[0].length, am.index + am[0].length + 40);
       if (ADDR_INSTR.test(after)) continue;
       hit = { start: from + am.index + am[0].length }; break;
     }
-    if (hit) res = addrFrom(flat, orig, hasO, hit.start);
+    if (hit) res = streetFirst(flat, orig, hasO, hit.start) || addrFrom(flat, orig, hasO, hit.start);
     else if (ownerIndex != null) {
       const dm = /διευθυνση\s+κατοικιας\s*:/i.exec(win);
       if (dm) res = addrFrom(flat, orig, hasO, from + dm.index + dm[0].length);
@@ -545,7 +625,7 @@
   }
   function addrFrom(flat, orig, hasO, start, noCity) {
     const rest = flat.slice(start, Math.min(flat.length, start + 190));
-    const em = /περιφερει|δικαιοδοσι|(?:^|\s)στις\s+\d|και\s+ωρα|διαπιστ|παρακαλο|\sο\s+οδηγ/i.exec(rest);
+    const em = /ρυθμιστικ|πινακιδα|αποφασιζ|παραβιαζ|περιοχη\s+αρμοδ|περιφερει|δικαιοδοσι|(?:^|\s)στις\s+\d|και\s+ωρα|διαπιστ|παρακαλο|\sο\s+οδηγ/i.exec(rest);
     let seg = em ? rest.slice(0, em.index) : rest;
     // Τέλος πρότασης μετά τον αριθμό («Φιλαδελφείας 22. 2. Σε περίπτωση …»): η διεύθυνση σταματά εκεί.
     const sEnd = /(?:\d|[Α-Ωα-ω]{7,})\.(?:\s|$)/.exec(seg);
@@ -662,7 +742,8 @@
 
     const removal = /αφαιρεση\s+της\s+αδειας\s+ικανοτητας/i.test(flat) ||
                     /αφαιρεση\s+αδειας\s+οδηγησης/i.test(flat) ||
-                    /αφαιρεση[^.]{0,60}αδειας/i.test(flat);
+                    /αφαιρεση[^.]{0,60}αδειας/i.test(flat) ||
+                    /αφαιρεσ(?:ετε|ει)[^.]{0,60}αδεια/i.test(flat);
     f.removal = {
       required: removal,
       days: removal ? parseDays(flat, warnings) : null,
@@ -742,15 +823,17 @@
     f.law = pick(x => x.law);
     if (!f.article) w.push('Άρθρο: δεν βρέθηκε.');
 
-    f.ownerFull = pick(x => x.ownerFull, n => n && n.split(' ').every(nameTokenOk));
+    f.ownerFull = pick(x => x.ownerFull, n => n && (/(?:ΑΕΒΕ|ΑΒΕΕ|ΒΕ|ΑΕ|ΕΠΕ|ΜΕΠΕ|ΙΚΕ|ΟΕ|ΕΕ|ΕΒ|ΣΙΑ)$/.test(n.replace(/[.\s]/g, '')) || n.split(' ').every(nameTokenOk)));
     f.ownerName = f.ownerFull;
     const same = F.filter(x => x.ownerFull === f.ownerFull);
     f.address = (same.find(x => x.address && x.address.street) || same.find(x => x.address) || {}).address || null;
     f.owners = (same.find(x => x.owners && x.owners.length) || {}).owners || [];
-    if (f.ownerFull) w.push('Ονοματεπώνυμο: ' + f.ownerFull + ' — επιβεβαίωσε γράμμα προς γράμμα.');
-    else w.push('Ονοματεπώνυμο: δεν βρέθηκε.');
+    const isCo = !!(f.owners && f.owners[0] && f.owners[0].company);
+    if (f.ownerFull) w.push((isCo ? 'Ιδιοκτήτης: εταιρεία «' : 'Ονοματεπώνυμο: ') + f.ownerFull + (isCo ? '» — έλεγξε την επωνυμία και τη νομική μορφή.' : ' — επιβεβαίωσε γράμμα προς γράμμα.'));
+    else w.push('Ονοματεπώνυμο: δεν βρέθηκε με βεβαιότητα (το έγγραφο ή το OCR δεν δίνει «επώνυμο όνομα ΤΟΥ πατρώνυμο»).');
     // Το OCR μπερδεύει συχνά το Υ με Ν στο τέλος του επωνύμου («ΣΑΡΑΝΤΟΥ» -> «ΣΑΡΑΝΤΟΝ»)· επώνυμα σε -ΟΝ είναι σπάνια, οπότε μόνο προειδοποίηση (καμία αυτόματη αλλαγή).
     f.owners.forEach(o => { const sn = String(o.name || '').split(/\s+/)[0]; if (/[Α-Ω]ΟΝ$/.test(sn) && !/ΩΝ$/.test(sn)) w.push('Επώνυμο «' + sn + '» τελειώνει σε -ΟΝ — πιθανό λάθος OCR (Υ→Ν). Έλεγξέ το στο έγγραφο.'); });
+    f.owners.forEach(o => { const fn = String(o.name || '').split(/\s+/)[1] || ''; if (!o.company && /(?:Ο|ΟΥ)$/.test(fn) && !/ΟΣ$/.test(fn)) w.push('Το μικρό όνομα «' + fn + '» φαίνεται σε αιτιατική/γενική (όπως στο έγγραφο: «στον …»). Αν η εφαρμογή θέλει ονομαστική, διόρθωσέ το.'); });
     if (f.owners.length > 1) w.push('Το όχημα έχει ' + f.owners.length + ' ιδιοκτήτες. Και οι δύο περάστηκαν — έλεγξε τα ονόματα.');
     if (f.ownerFull && !(f.address && f.address.street)) w.push('Διεύθυνση κατοικίας: δεν βρέθηκε.');
     else if (f.address && f.address.street) w.push('Διεύθυνση κατοικίας: έλεγξε την ορθογραφία του δρόμου (το OCR αλλοιώνει συχνά τα γράμματα).');
